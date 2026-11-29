@@ -43,6 +43,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -51,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +71,7 @@ import com.example.domain.model.ReminderCategory
 import com.example.domain.model.ReminderItem
 import com.example.domain.model.TransactionItem
 import com.example.domain.util.DateAndFormatUtils
+import com.example.ui.components.CalendarDateField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PremiumDarkVaultCard
 import com.example.ui.components.SavingActionButton
@@ -106,7 +109,7 @@ internal fun LazyListScope.tripsAndEventsSection(
     onSelectEventFilter: (String?) -> Unit,
     onAddTripExpense: () -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
-    onDeleteTransaction: (String) -> Unit
+    onDeleteTransaction: (TransactionItem) -> Unit
 ) {
     val trips = state.allTripEventTransactions
     val filteredTrips = if (selectedEventFilter == null) {
@@ -254,7 +257,7 @@ internal fun LazyListScope.tripsAndEventsSection(
                 palette = palette,
                 showEventBadge = true,
                 onClick = { onEditTransaction(tx) },
-                onDelete = { onDeleteTransaction(tx.id) }
+                onDelete = { onDeleteTransaction(tx) }
             )
         }
     }
@@ -664,7 +667,7 @@ internal fun AddMoneyReminderSheet(
     var title by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(ReminderCategory.EMI) }
     var amountText by remember { mutableStateOf("") }
-    var dueInDays by remember { mutableStateOf(5) }
+    var dueEpochMs by remember { mutableLongStateOf(DateAndFormatUtils.localNoonDaysFromToday(5)) }
     var recurringMonthly by remember { mutableStateOf(true) }
 
     val quickPresets = listOf(
@@ -675,9 +678,16 @@ internal fun AddMoneyReminderSheet(
         "Credit Card Bill" to ReminderCategory.BILL
     )
 
+    val modalCs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = modalCs.surface,
+        contentColor = modalCs.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = modalCs.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = modalCs.outline) }
     ) {
         Column(
             modifier = Modifier
@@ -744,13 +754,21 @@ internal fun AddMoneyReminderSheet(
                     .testTag("money_reminder_amount_input")
             )
 
-            Text("Due Date", style = MaterialTheme.typography.labelLarge)
+            CalendarDateField(
+                label = "Due Date",
+                displayText = DateAndFormatUtils.formatFullDate(dueEpochMs),
+                selectedEpochMs = dueEpochMs,
+                onDateSelected = { dueEpochMs = it },
+                testTag = "money_reminder_due_date_input"
+            )
+
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val options = listOf(0 to "Today", 1 to "Tomorrow", 3 to "3 Days", 5 to "5 Days", 10 to "10 Days", 30 to "30 Days")
                 items(options, key = { it.first }) { (days, label) ->
+                    val targetDay = DateAndFormatUtils.localNoonDaysFromToday(days)
                     FilterChip(
-                        selected = dueInDays == days,
-                        onClick = { dueInDays = days },
+                        selected = DateAndFormatUtils.isSameLocalDay(dueEpochMs, targetDay),
+                        onClick = { dueEpochMs = targetDay },
                         label = { Text(label) }
                     )
                 }
@@ -781,8 +799,7 @@ internal fun AddMoneyReminderSheet(
                 isSaving = isSaving,
                 enabled = title.isNotBlank() && parsedAmount > 0.0,
                 onClick = {
-                    val dueEpoch = System.currentTimeMillis() + dueInDays.toLong() * 86_400_000L
-                    onSave(clientDocId, title.trim(), category, parsedAmount, dueEpoch, recurringMonthly)
+                    onSave(clientDocId, title.trim(), category, parsedAmount, dueEpochMs, recurringMonthly)
                 },
                 modifier = Modifier
                     .fillMaxWidth()

@@ -37,8 +37,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -202,17 +204,32 @@ fun LifeHubMainShell(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
+        val navCs = MaterialTheme.colorScheme
         Scaffold(
+            containerColor = navCs.background,
+            contentColor = navCs.onBackground,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showChrome && !useNavRail) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBar(
+                        containerColor = navCs.surface,
+                        contentColor = navCs.onSurface,
+                        tonalElevation = 0.dp
+                    ) {
+                        val barItemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = navCs.primary,
+                            selectedTextColor = navCs.primary,
+                            indicatorColor = navCs.primaryContainer,
+                            unselectedIconColor = navCs.onSurfaceVariant,
+                            unselectedTextColor = navCs.onSurfaceVariant
+                        )
                         primaryTabs.forEach { tab ->
                             val selected = currentRoute == tab.route
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateTopTab(tab.route) },
+                                colors = barItemColors,
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -241,9 +258,17 @@ fun LifeHubMainShell(
             ) {
                 if (showChrome && useNavRail) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = navCs.surface,
+                        contentColor = navCs.onSurface,
                         modifier = Modifier.fillMaxHeight()
                     ) {
+                        val railItemColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = navCs.primary,
+                            selectedTextColor = navCs.primary,
+                            indicatorColor = navCs.primaryContainer,
+                            unselectedIconColor = navCs.onSurfaceVariant,
+                            unselectedTextColor = navCs.onSurfaceVariant
+                        )
                         Column(
                             modifier = Modifier
                                 .fillMaxHeight()
@@ -257,6 +282,7 @@ fun LifeHubMainShell(
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { navigateTopTab(tab.route) },
+                                    colors = railItemColors,
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -383,8 +409,8 @@ fun LifeHubMainShell(
                                     onAddTransaction = { docId, title, amt, type, cat, ts, note, isTrip, eventName, done ->
                                         viewModel.addTransaction(docId, title, amt, type, cat, ts, note, isTrip, eventName, done)
                                     },
-                                    onUpdateTransaction = { existing, title, amt, type, cat, note, isTrip, eventName, done ->
-                                        viewModel.updateTransaction(existing, title, amt, type, cat, note, isTrip, eventName, done)
+                                    onUpdateTransaction = { existing, title, amt, type, cat, ts, note, isTrip, eventName, done ->
+                                        viewModel.updateTransaction(existing, title, amt, type, cat, note, isTrip, eventName, ts, done)
                                     },
                                     onDeleteTransaction = { viewModel.deleteTransaction(it) },
                                     onAddReminder = { docId, title, cat, amt, dueMs, recurring, done ->

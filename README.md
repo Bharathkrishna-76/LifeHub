@@ -3,7 +3,7 @@
 An all-in-one Android personal finance, productivity, and group trip expense app built with **Kotlin** and **Jetpack Compose**.
 
 [![Latest Release](https://img.shields.io/github/v/release/Bharathkrishna-76/LifeHub?style=flat-square&label=Download%20APK)](https://github.com/Bharathkrishna-76/LifeHub/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20(API%2024%2B)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Bharathkrishna-76/LifeHub/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Bharathkrishna-76/LifeHub/releases/latest)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#tech-stack)
 
 ---

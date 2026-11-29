@@ -35,8 +35,8 @@ class AppUpdateManager(context: Context) {
         // Minimum interval between automatic foreground re-checks (4 hours)
         private const val FOREGROUND_RECHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L
 
-        // Cooldown for "Remind Me Later" on optional updates (12 hours)
-        private const val REMIND_LATER_COOLDOWN_MS = 12L * 60L * 60L * 1000L
+        // Cooldown for "Remind Me Later" on optional updates (once every 24 hours until updated)
+        internal const val REMIND_LATER_COOLDOWN_MS = 24L * 60L * 60L * 1000L
 
         // Cooldown between manual Settings checks (60 seconds) to prevent Firebase quota waste
         private const val MANUAL_CHECK_COOLDOWN_MS = 60L * 1000L
@@ -139,6 +139,18 @@ class AppUpdateManager(context: Context) {
         } else if (now - lastAutomaticCheckMs >= FOREGROUND_RECHECK_INTERVAL_MS) {
             lastAutomaticCheckMs = now
             checkForUpdates(manual = false)
+        }
+    }
+
+    fun openFromUpdateNotification() {
+        dismissedInCurrentSession = false
+        UpdateReminderScheduler.cancelActiveNotification(appContext)
+        val existingConfig = _uiState.value.config
+        if (existingConfig != null && evaluateRequirement(existingConfig) != UpdateRequirement.NONE) {
+            scope.launch { applyConfig(existingConfig, manual = true) }
+        } else {
+            lastManualCheckMs = 0L
+            checkForUpdates(manual = true)
         }
     }
 
@@ -269,6 +281,7 @@ class AppUpdateManager(context: Context) {
     private suspend fun applyConfig(config: RemoteUpdateConfig, manual: Boolean) {
         val requirement = evaluateRequirement(config)
         if (requirement == UpdateRequirement.NONE) {
+            UpdateReminderScheduler.cancelActiveNotification(appContext)
             _uiState.update {
                 it.copy(
                     config = config,
@@ -281,6 +294,9 @@ class AppUpdateManager(context: Context) {
             }
             return
         }
+
+        // Keep 24-hour background reminder scheduled until the user installs the latest version
+        UpdateReminderScheduler.ensureScheduled(appContext)
 
         // Check if we already have a verified APK downloaded for this version
         val existingApk = withContext(Dispatchers.IO) {
@@ -305,6 +321,10 @@ class AppUpdateManager(context: Context) {
             }
         } else {
             false
+        }
+
+        if (shouldShowOptionalDialog || requirement == UpdateRequirement.MANDATORY) {
+            cacheStore.recordUpdateNotificationSent(System.currentTimeMillis())
         }
 
         _uiState.update {
@@ -491,10 +511,13 @@ class AppUpdateManager(context: Context) {
         dismissedInCurrentSession = true
 
         val targetCode = state.config?.latestVersionCode ?: 0L
+        val nowMs = System.currentTimeMillis()
         if (targetCode > 0L) {
             scope.launch(Dispatchers.IO) {
-                cacheStore.recordRemindLater(targetCode, System.currentTimeMillis())
+                cacheStore.recordRemindLater(targetCode, nowMs)
+                cacheStore.recordUpdateNotificationSent(nowMs)
             }
+            UpdateReminderScheduler.scheduleNextIn24Hours(appContext)
         }
 
         _uiState.update {

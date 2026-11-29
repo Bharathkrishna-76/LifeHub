@@ -14,7 +14,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.lifehub.mzkpqr"
-    minSdk = 24
+    minSdk = 29
     targetSdk = 36
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1
     versionName = providers.environmentVariable("VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.0.0"

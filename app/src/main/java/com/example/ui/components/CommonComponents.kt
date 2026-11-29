@@ -122,7 +122,7 @@ fun GlassCard(
             shape = shape,
             color = extended.glassSurface,
             border = border,
-            tonalElevation = 2.dp
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
@@ -135,7 +135,7 @@ fun GlassCard(
             shape = shape,
             color = extended.glassSurface,
             border = border,
-            tonalElevation = 2.dp
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),

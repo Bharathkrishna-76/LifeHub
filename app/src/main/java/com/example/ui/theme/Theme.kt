@@ -1,12 +1,12 @@
 package com.example.ui.theme
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.DisposableEffect
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -15,9 +15,10 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -76,8 +77,19 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = InkDark,
     surfaceVariant = ObsidianSurfaceElevated,
     onSurfaceVariant = InkDarkMuted,
-    surfaceContainerHigh = ObsidianSurfaceContainerHigh,
+    surfaceTint = Color.Transparent,
+    surfaceDim = ObsidianBg,
+    surfaceBright = ObsidianSurfaceContainerHigh,
+    surfaceContainerLowest = ObsidianBg,
+    surfaceContainerLow = ObsidianSurface,
+    surfaceContainer = ObsidianSurface,
+    surfaceContainerHigh = ObsidianSurfaceElevated,
+    surfaceContainerHighest = ObsidianSurfaceContainerHigh,
+    inverseSurface = PearlSurface,
+    inverseOnSurface = InkLight,
     outline = ObsidianOutline,
+    outlineVariant = Color(0xFF222A40),
+    scrim = Color(0x99000000),
     error = CrimsonAlert,
     onError = Color.White,
     errorContainer = Color(0xFF4C1120),
@@ -103,8 +115,19 @@ private val LightColorScheme = lightColorScheme(
     onSurface = InkLight,
     surfaceVariant = PearlSurfaceElevated,
     onSurfaceVariant = InkLightMuted,
-    surfaceContainerHigh = PearlSurfaceContainerHigh,
+    surfaceTint = Color.Transparent,
+    surfaceDim = PearlSurfaceContainerHigh,
+    surfaceBright = PearlSurface,
+    surfaceContainerLowest = PearlSurface,
+    surfaceContainerLow = PearlSurface,
+    surfaceContainer = PearlSurface,
+    surfaceContainerHigh = PearlSurfaceElevated,
+    surfaceContainerHighest = PearlSurfaceContainerHigh,
+    inverseSurface = ObsidianSurface,
+    inverseOnSurface = InkDark,
     outline = PearlOutline,
+    outlineVariant = Color(0xFFE0E5F0),
+    scrim = Color(0x80000000),
     error = Color(0xFFD92D50),
     onError = Color.White,
     errorContainer = Color(0xFFFFE4EA),
@@ -129,10 +152,11 @@ fun LifeHubTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
+    val colorScheme = if (useDark) DarkColorScheme else LightColorScheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        DisposableEffect(useDark) {
+        DisposableEffect(useDark, colorScheme.background) {
             val activity = view.context.findActivity()
             if (activity != null) {
                 val barStyle = if (useDark) {
@@ -144,6 +168,12 @@ fun LifeHubTheme(
                     statusBarStyle = barStyle,
                     navigationBarStyle = barStyle
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    activity.window.isNavigationBarContrastEnforced = false
+                    activity.window.isStatusBarContrastEnforced = false
+                    activity.window.decorView.isForceDarkAllowed = false
+                }
+                activity.window.decorView.setBackgroundColor(colorScheme.background.toArgb())
                 val insetsController = WindowCompat.getInsetsController(activity.window, view)
                 insetsController.isAppearanceLightStatusBars = !useDark
                 insetsController.isAppearanceLightNavigationBars = !useDark
@@ -151,8 +181,6 @@ fun LifeHubTheme(
             onDispose {}
         }
     }
-
-    val colorScheme = if (useDark) DarkColorScheme else LightColorScheme
     val extendedColors = if (useDark) {
         LifeHubExtendedColors(
             isDark = true,

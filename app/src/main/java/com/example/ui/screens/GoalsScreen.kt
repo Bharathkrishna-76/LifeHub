@@ -54,6 +54,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +65,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,6 +85,7 @@ import com.example.domain.model.GoalPreset
 import com.example.domain.model.SavingsGoalItem
 import com.example.domain.util.DateAndFormatUtils
 import com.example.ui.components.AdaptivePairLayout
+import com.example.ui.components.CalendarDateField
 import com.example.ui.components.CloseAction
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExpandCollapseChevron
@@ -805,11 +808,20 @@ private fun CreateGoalSheet(
     var title by remember { mutableStateOf(GoalPreset.PHONE.label) }
     var targetText by remember { mutableStateOf("") }
     var initialText by remember { mutableStateOf("") }
-    var targetMonth by remember { mutableStateOf("2027-06") }
+    var targetDateEpochMs by remember {
+        mutableLongStateOf(DateAndFormatUtils.localNoonDaysFromToday(180))
+    }
 
+    val modalCs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = modalCs.surface,
+        contentColor = modalCs.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = modalCs.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = modalCs.outline) }
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val metrics = rememberResponsiveMetrics(maxWidth = maxWidth, maxHeight = maxHeight)
@@ -890,13 +902,15 @@ private fun CreateGoalSheet(
                         )
                     },
                     second = { fieldMod ->
-                        OutlinedTextField(
-                            value = targetMonth,
-                            onValueChange = { targetMonth = it.take(20) },
-                            label = { Text("Target Date", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = fieldMod
+                        CalendarDateField(
+                            label = "Target Date",
+                            displayText = DateAndFormatUtils.formatFullDate(targetDateEpochMs),
+                            selectedEpochMs = targetDateEpochMs,
+                            onDateSelected = { targetDateEpochMs = it },
+                            accentColor = CyberViolet,
+                            onAccentColor = Color.White,
+                            modifier = fieldMod,
+                            testTag = "goal_target_date_input"
                         )
                     }
                 )
@@ -908,7 +922,8 @@ private fun CreateGoalSheet(
                     isSaving = isSaving,
                     enabled = title.isNotBlank() && targetAmt > 0.0,
                     onClick = {
-                        onSave(clientDocId, title.trim(), selectedPreset, targetAmt, initialAmt, targetMonth.trim())
+                        val formattedTarget = DateAndFormatUtils.formatIsoDate(targetDateEpochMs)
+                        onSave(clientDocId, title.trim(), selectedPreset, targetAmt, initialAmt, formattedTarget)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -932,9 +947,16 @@ private fun ContributeGoalSheet(
     var amountText by remember { mutableStateOf("") }
     val presets = listOf(500.0, 1000.0, 2500.0, 5000.0)
 
+    val modalCs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = modalCs.surface,
+        contentColor = modalCs.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = modalCs.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = modalCs.outline) }
     ) {
         Column(
             modifier = Modifier

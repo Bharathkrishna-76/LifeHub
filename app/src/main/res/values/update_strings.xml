@@ -38,4 +38,8 @@
     <string name="refer_app_copied_toast">APK download link copied</string>
     <string name="refer_app_no_browser_toast">No browser app found to open this link</string>
     <string name="refer_app_icon_cd">Refer this app</string>
+    <string name="update_notification_channel_name">App Updates</string>
+    <string name="update_notification_channel_desc">Reminders once every 24 hours when a newer version of LifeHub is available</string>
+    <string name="update_notification_title">LifeHub v%1$s Update Available</string>
+    <string name="update_notification_body">A newer version of LifeHub is ready. Tap to download and install the latest update.</string>
 </resources>

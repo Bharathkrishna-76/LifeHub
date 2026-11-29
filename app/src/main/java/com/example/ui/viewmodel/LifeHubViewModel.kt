@@ -503,6 +503,7 @@ class LifeHubViewModel(
         note: String,
         isTripOrEvent: Boolean = existing.isTripOrEvent,
         eventName: String = existing.eventName,
+        timestampEpochMs: Long = existing.timestampEpochMs,
         onDone: () -> Unit = {}
     ) {
         if (_syncFlags.value.isSaving) return
@@ -516,7 +517,8 @@ class LifeHubViewModel(
                 category = category,
                 note = note,
                 isTripOrEvent = isTripOrEvent,
-                eventName = eventName
+                eventName = eventName,
+                timestampEpochMs = timestampEpochMs
             )
             handleMutationResult(
                 res,

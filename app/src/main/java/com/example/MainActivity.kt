@@ -1,7 +1,11 @@
 package com.example
 
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
@@ -37,6 +41,7 @@ import com.example.ui.screens.LifeHubSplashScreen
 import com.example.ui.theme.LifeHubTheme
 import com.example.update.AppUpdateHost
 import com.example.update.AppUpdateLifecycleEffect
+import com.example.update.UpdateReminderWorker
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
@@ -45,9 +50,35 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val initialBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        enableEdgeToEdge(
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+            window.decorView.isForceDarkAllowed = false
+        }
+        handleUpdateReminderIntent(intent)
         setContent {
             LifeHubRootApp()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateReminderIntent(intent)
+    }
+
+    private fun handleUpdateReminderIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateReminderWorker.EXTRA_OPEN_UPDATE_CHECK, false) == true) {
+            intent.removeExtra(UpdateReminderWorker.EXTRA_OPEN_UPDATE_CHECK)
+            (applicationContext as? LifeHubApplication)
+                ?.container
+                ?.appUpdateManager
+                ?.openFromUpdateNotification()
         }
     }
 }

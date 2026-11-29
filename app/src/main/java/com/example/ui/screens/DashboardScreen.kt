@@ -142,6 +142,7 @@ fun DashboardScreen(
             .fillMaxSize()
             .background(cs.background)
             .drawBehind {
+                val baseDim = size.minDimension
                 // Vivid Frosted-Glass Aurora Mesh Orbs
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -150,10 +151,10 @@ fun DashboardScreen(
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.88f, size.height * 0.06f),
-                        radius = size.width * 0.88f
+                        radius = baseDim * 0.88f
                     ),
                     center = Offset(size.width * 0.88f, size.height * 0.06f),
-                    radius = size.width * 0.88f
+                    radius = baseDim * 0.88f
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -162,10 +163,10 @@ fun DashboardScreen(
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.1f, size.height * 0.32f),
-                        radius = size.width * 0.8f
+                        radius = baseDim * 0.8f
                     ),
                     center = Offset(size.width * 0.1f, size.height * 0.32f),
-                    radius = size.width * 0.8f
+                    radius = baseDim * 0.8f
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -174,10 +175,10 @@ fun DashboardScreen(
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.78f, size.height * 0.72f),
-                        radius = size.width * 0.7f
+                        radius = baseDim * 0.7f
                     ),
                     center = Offset(size.width * 0.78f, size.height * 0.72f),
-                    radius = size.width * 0.7f
+                    radius = baseDim * 0.7f
                 )
             }
     ) {

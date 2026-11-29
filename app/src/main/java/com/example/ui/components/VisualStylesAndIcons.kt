@@ -761,21 +761,39 @@ fun CloseAction(
 fun MoreOptionsAction(
     options: List<Pair<String, () -> Unit>>,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    buttonTestTag: String? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier
+                .size(48.dp)
+                .then(if (buttonTestTag != null) Modifier.testTag(buttonTestTag) else Modifier)
+        ) {
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "More options",
                 tint = tint
             )
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        val menuCs = MaterialTheme.colorScheme
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = menuCs.surface,
+            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(16.dp)
+        ) {
             options.forEach { (label, action) ->
                 DropdownMenuItem(
-                    text = { Text(label) },
+                    text = {
+                        Text(
+                            text = label,
+                            color = menuCs.onSurface
+                        )
+                    },
                     onClick = {
                         expanded = false
                         action()
@@ -1022,23 +1040,24 @@ fun CyberpunkGridBackdrop(modifier: Modifier = Modifier) {
     val cyanGlow = if (isDark) CyberCyan.copy(alpha = 0.11f) else CyberCyanLight.copy(alpha = 0.10f)
 
     Canvas(modifier = modifier) {
+        val baseDim = size.minDimension
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(magentaGlow, Color.Transparent),
                 center = Offset(size.width * 0.9f, size.height * 0.12f),
-                radius = size.width * 0.75f
+                radius = baseDim * 0.75f
             ),
             center = Offset(size.width * 0.9f, size.height * 0.12f),
-            radius = size.width * 0.75f
+            radius = baseDim * 0.75f
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(cyanGlow, Color.Transparent),
                 center = Offset(size.width * 0.1f, size.height * 0.65f),
-                radius = size.width * 0.7f
+                radius = baseDim * 0.7f
             ),
             center = Offset(size.width * 0.1f, size.height * 0.65f),
-            radius = size.width * 0.7f
+            radius = baseDim * 0.7f
         )
         val step = 36.dp.toPx()
         var x = 0f

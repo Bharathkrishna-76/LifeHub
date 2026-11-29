@@ -144,8 +144,9 @@ private fun OptionalUpdateDialog(
                 .testTag("optional_update_dialog"),
             shape = RoundedCornerShape(24.dp),
             color = cs.surface,
+            contentColor = cs.onSurface,
             border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.35f)),
-            tonalElevation = 6.dp
+            tonalElevation = 0.dp
         ) {
             UpdateCardContent(
                 state = state,
@@ -198,8 +199,9 @@ private fun MandatoryUpdateFullScreen(
                     .widthIn(max = 480.dp),
                 shape = RoundedCornerShape(26.dp),
                 color = cs.surface,
+                contentColor = cs.onSurface,
                 border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.35f)),
-                tonalElevation = 4.dp
+                tonalElevation = 0.dp
             ) {
                 UpdateCardContent(
                     state = state,

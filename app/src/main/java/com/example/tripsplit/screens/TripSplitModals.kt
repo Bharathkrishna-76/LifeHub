@@ -42,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -52,8 +53,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +78,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.util.DateAndFormatUtils
 import com.example.tripsplit.components.TravelerMonogramBadge
+import com.example.tripsplit.components.TripConfirmDialog
 import com.example.tripsplit.components.TripOutlinedButton
 import com.example.tripsplit.components.TripPrimaryButton
 import com.example.tripsplit.components.TripSageCard
@@ -92,6 +99,7 @@ import com.example.tripsplit.domain.WalletEntryType
 import com.example.tripsplit.theme.LocalTripSplitColors
 import com.example.tripsplit.theme.TripMonoFont
 import com.example.ui.components.AdaptivePairLayout
+import com.example.ui.components.CalendarDateField
 import com.example.ui.components.rememberResponsiveMetrics
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -124,7 +132,9 @@ fun CreateTripSheet(
     var origin by remember { mutableStateOf("") }
     var waypointsText by remember { mutableStateOf("") }
     var startDate by remember { mutableStateOf("") }
+    var startDateEpochMs by remember { mutableStateOf<Long?>(null) }
     var endDate by remember { mutableStateOf("") }
+    var endDateEpochMs by remember { mutableStateOf<Long?>(null) }
     var budgetText by remember { mutableStateOf("25000") }
     var walletText by remember { mutableStateOf("") }
     var selectedCurrency by remember { mutableStateOf("₹") }
@@ -140,8 +150,12 @@ fun CreateTripSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = colors.canvas,
-        contentColor = colors.inkPrimary
+        contentColor = colors.inkPrimary,
+        tonalElevation = 0.dp,
+        scrimColor = MaterialTheme.colorScheme.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderSubtle) }
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val responsive = rememberResponsiveMetrics(maxWidth = maxWidth, maxHeight = maxHeight)
@@ -280,21 +294,49 @@ fun CreateTripSheet(
                 horizontalSpacing = 10.dp,
                 verticalSpacing = 10.dp,
                 first = { pairMod ->
-                    TripField(
-                        value = startDate,
-                        onValueChange = { startDate = it },
+                    CalendarDateField(
                         label = "Start Date",
-                        placeholder = "12 Dec",
+                        displayText = startDate,
+                        placeholder = "Select start",
+                        selectedEpochMs = startDateEpochMs,
+                        onDateSelected = { pickedMs ->
+                            startDateEpochMs = pickedMs
+                            startDate = DateAndFormatUtils.formatFullDate(pickedMs)
+                            if (endDateEpochMs != null && endDateEpochMs!! < pickedMs) {
+                                endDateEpochMs = pickedMs
+                                endDate = DateAndFormatUtils.formatFullDate(pickedMs)
+                            }
+                        },
+                        accentColor = colors.forest,
+                        onAccentColor = Color.White,
+                        containerColor = colors.surface,
+                        dialogSurfaceColor = colors.surface,
+                        textColor = colors.inkPrimary,
+                        mutedColor = colors.inkMuted,
+                        borderColor = colors.borderSubtle,
+                        cornerRadius = 10,
                         modifier = pairMod,
                         testTag = "ts_create_trip_start"
                     )
                 },
                 second = { pairMod ->
-                    TripField(
-                        value = endDate,
-                        onValueChange = { endDate = it },
+                    CalendarDateField(
                         label = "End Date",
-                        placeholder = "17 Dec",
+                        displayText = endDate,
+                        placeholder = "Select end",
+                        selectedEpochMs = endDateEpochMs ?: startDateEpochMs,
+                        onDateSelected = { pickedMs ->
+                            endDateEpochMs = pickedMs
+                            endDate = DateAndFormatUtils.formatFullDate(pickedMs)
+                        },
+                        accentColor = colors.forest,
+                        onAccentColor = Color.White,
+                        containerColor = colors.surface,
+                        dialogSurfaceColor = colors.surface,
+                        textColor = colors.inkPrimary,
+                        mutedColor = colors.inkMuted,
+                        borderColor = colors.borderSubtle,
+                        cornerRadius = 10,
                         modifier = pairMod,
                         testTag = "ts_create_trip_end"
                     )
@@ -507,6 +549,7 @@ fun AddEditTripExpenseSheet(
     walletBalance: Double,
     existingExpense: TripExpense? = null,
     onDismiss: () -> Unit,
+    onDelete: ((String) -> Unit)? = null,
     onSave: (
         existingId: String?,
         title: String,
@@ -516,7 +559,8 @@ fun AddEditTripExpenseSheet(
         paidFromWallet: Boolean,
         splitMode: SplitMode,
         shares: List<ExpenseShare>,
-        locationNote: String
+        locationNote: String,
+        dateMillis: Long
     ) -> Unit
 ) {
     val colors = LocalTripSplitColors.current
@@ -528,6 +572,10 @@ fun AddEditTripExpenseSheet(
             existingExpense?.amount?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: ""
         )
     }
+    var expenseDateMillis by remember(existingExpense?.id) {
+        mutableLongStateOf(existingExpense?.dateMillis ?: System.currentTimeMillis())
+    }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf(existingExpense?.category ?: TripCategory.DINING) }
     var paidFromWallet by remember { mutableStateOf(existingExpense?.paidFromWallet ?: false) }
     var paidByMemberId by remember {
@@ -583,8 +631,12 @@ fun AddEditTripExpenseSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = colors.canvas,
-        contentColor = colors.inkPrimary
+        contentColor = colors.inkPrimary,
+        tonalElevation = 0.dp,
+        scrimColor = MaterialTheme.colorScheme.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderSubtle) }
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val responsive = rememberResponsiveMetrics(maxWidth = maxWidth, maxHeight = maxHeight)
@@ -636,6 +688,23 @@ fun AddEditTripExpenseSheet(
                             testTag = "ts_expense_location_input"
                         )
                     }
+                )
+
+                CalendarDateField(
+                    label = "Expense Date",
+                    displayText = DateAndFormatUtils.formatFullDate(expenseDateMillis),
+                    selectedEpochMs = expenseDateMillis,
+                    preserveTimeOfDayFrom = expenseDateMillis,
+                    onDateSelected = { expenseDateMillis = it },
+                    accentColor = colors.forest,
+                    onAccentColor = Color.White,
+                    containerColor = colors.surface,
+                    dialogSurfaceColor = colors.surface,
+                    textColor = colors.inkPrimary,
+                    mutedColor = colors.inkMuted,
+                    borderColor = colors.borderSubtle,
+                    cornerRadius = 10,
+                    testTag = "ts_expense_date_input"
                 )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -886,16 +955,58 @@ fun AddEditTripExpenseSheet(
                         } else {
                             computedShares
                         },
-                        locationNote
+                        locationNote,
+                        expenseDateMillis
                     )
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "ts_save_expense_submit_btn"
             )
+
+            if (existingExpense != null && onDelete != null) {
+                OutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("ts_delete_expense_modal_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = colors.danger,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Delete Expense",
+                        color = colors.danger,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
         }
         }
+    }
+
+    if (showDeleteConfirm && existingExpense != null && onDelete != null) {
+        TripConfirmDialog(
+            title = "Delete Expense?",
+            message = "Remove \"${existingExpense.title}\" (${formatTripMoney(existingExpense.amount, currencySymbol)}) from this trip?",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                showDeleteConfirm = false
+                onDelete(existingExpense.id)
+                onDismiss()
+            },
+            onDismiss = { showDeleteConfirm = false }
+        )
     }
 }
 
@@ -917,8 +1028,12 @@ fun TopUpWalletSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = colors.canvas,
-        contentColor = colors.inkPrimary
+        contentColor = colors.inkPrimary,
+        tonalElevation = 0.dp,
+        scrimColor = MaterialTheme.colorScheme.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderSubtle) }
     ) {
         Column(
             modifier = Modifier
@@ -1045,8 +1160,12 @@ fun InviteMembersSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = colors.canvas,
-        contentColor = colors.inkPrimary
+        contentColor = colors.inkPrimary,
+        tonalElevation = 0.dp,
+        scrimColor = MaterialTheme.colorScheme.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.borderSubtle) }
     ) {
         Column(
             modifier = Modifier

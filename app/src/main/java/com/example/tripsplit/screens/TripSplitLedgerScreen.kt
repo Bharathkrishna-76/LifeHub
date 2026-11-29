@@ -229,7 +229,9 @@ fun TripSplitLedgerScreen(
                         DropdownMenu(
                             expanded = sortMenuOpen,
                             onDismissRequest = { sortMenuOpen = false },
-                            containerColor = colors.surface
+                            containerColor = colors.surface,
+                            tonalElevation = 0.dp,
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             ExpenseSortOrder.entries.forEach { order ->
                                 DropdownMenuItem(

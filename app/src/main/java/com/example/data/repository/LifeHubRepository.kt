@@ -321,13 +321,17 @@ class LifeHubRepository(
         category: ExpenseCategory,
         note: String,
         isTripOrEvent: Boolean = existing.isTripOrEvent,
-        eventName: String = existing.eventName
+        eventName: String = existing.eventName,
+        timestampEpochMs: Long = existing.timestampEpochMs
     ): Result<Unit> = withWriteGuard("edit_tx_${existing.id}") {
         val cleanTitle = title.trim().take(80)
         if (cleanTitle.isBlank()) return@withWriteGuard Result.failure(IllegalArgumentException("Enter a title"))
         if (!amount.isFinite() || amount <= 0.0 || amount > 100_000_000.0) {
             return@withWriteGuard Result.failure(IllegalArgumentException("Enter a valid amount"))
         }
+
+        val safeTimestampMs = if (timestampEpochMs > 0L) timestampEpochMs else existing.timestampEpochMs
+        val updatedMonthKey = DateAndFormatUtils.monthKeyFromEpoch(safeTimestampMs)
 
         var docPath = "users/unauthenticated/transactions/${existing.id}"
         try {
@@ -345,8 +349,8 @@ class LifeHubRepository(
                     amount = amount,
                     type = type.name,
                     category = category.name,
-                    monthKey = existing.monthKey,
-                    timestampEpochMs = existing.timestampEpochMs,
+                    monthKey = updatedMonthKey,
+                    timestampEpochMs = safeTimestampMs,
                     note = cleanNote,
                     isTripOrEvent = isTripOrEvent,
                     eventName = cleanEvent
@@ -358,6 +362,8 @@ class LifeHubRepository(
                 "amount" to amount,
                 "type" to type.name,
                 "category" to category.name,
+                "monthKey" to updatedMonthKey,
+                "timestampEpochMs" to safeTimestampMs,
                 "note" to cleanNote,
                 "isTripOrEvent" to isTripOrEvent,
                 "eventName" to cleanEvent

@@ -1,6 +1,12 @@
 package com.example.tripsplit.theme
 
-import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -10,10 +16,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -24,6 +31,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.example.R
 import com.example.tripsplit.domain.TripSplitThemePreference
+
+private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext.findComponentActivity()
+    else -> null
+}
 
 val TripSansFont = FontFamily(
     Font(R.font.dm_sans, FontWeight.Normal),
@@ -137,8 +150,19 @@ private val TripSplitLightM3 = lightColorScheme(
     onSurface = Color(0xFF16241E),
     surfaceVariant = Color(0xFFF4F1EA),
     onSurfaceVariant = Color(0xFF475750),
+    surfaceTint = Color.Transparent,
+    surfaceDim = Color(0xFFEFECE4),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFBF9F5),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFF4F1EA),
+    surfaceContainerHighest = Color(0xFFEBE6DC),
+    inverseSurface = Color(0xFF1B221E),
+    inverseOnSurface = Color(0xFFF4F1EA),
     outline = Color(0xFFD7D0C4),
     outlineVariant = Color(0xFFE9E4DB),
+    scrim = Color(0x8C000000),
     error = Color(0xFFC23B2B),
     onError = Color(0xFFFFFFFF)
 )
@@ -158,8 +182,19 @@ private val TripSplitDarkM3 = darkColorScheme(
     onSurface = Color(0xFFF4F1EA),
     surfaceVariant = Color(0xFF232C27),
     onSurfaceVariant = Color(0xFFB3BEB7),
+    surfaceTint = Color.Transparent,
+    surfaceDim = Color(0xFF121714),
+    surfaceBright = Color(0xFF2B3630),
+    surfaceContainerLowest = Color(0xFF121714),
+    surfaceContainerLow = Color(0xFF161D19),
+    surfaceContainer = Color(0xFF1B221E),
+    surfaceContainerHigh = Color(0xFF232C27),
+    surfaceContainerHighest = Color(0xFF2B3630),
+    inverseSurface = Color(0xFFF4F1EA),
+    inverseOnSurface = Color(0xFF16241E),
     outline = Color(0xFF3C4942),
     outlineVariant = Color(0xFF2A342E),
+    scrim = Color(0x99000000),
     error = Color(0xFFE86A5C),
     onError = Color(0xFF2B0B08)
 )
@@ -275,13 +310,29 @@ fun TripSplitTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                val controller = WindowCompat.getInsetsController(window, view)
+        DisposableEffect(isDark, palette.canvas) {
+            val activity = view.context.findComponentActivity()
+            if (activity != null) {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                activity.enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    activity.window.isNavigationBarContrastEnforced = false
+                    activity.window.isStatusBarContrastEnforced = false
+                    activity.window.decorView.isForceDarkAllowed = false
+                }
+                activity.window.decorView.setBackgroundColor(palette.canvas.toArgb())
+                val controller = WindowCompat.getInsetsController(activity.window, view)
                 controller.isAppearanceLightStatusBars = !isDark
                 controller.isAppearanceLightNavigationBars = !isDark
             }
+            onDispose {}
         }
     }
 

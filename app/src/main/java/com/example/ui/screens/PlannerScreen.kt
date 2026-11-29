@@ -55,6 +55,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -68,6 +69,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -89,6 +91,7 @@ import com.example.domain.model.TaskItem
 import com.example.domain.model.TaskPriority
 import com.example.domain.model.TaskStatus
 import com.example.domain.util.DateAndFormatUtils
+import com.example.ui.components.CalendarDateField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExpandCollapseChevron
 import com.example.ui.components.FavoriteToggleIcon
@@ -953,11 +956,18 @@ private fun AddTaskSheet(
     var cadence by remember { mutableStateOf(TaskCadence.DAILY) }
     var priority by remember { mutableStateOf(TaskPriority.MEDIUM) }
     var recurring by remember { mutableStateOf(false) }
-    var daysFromNow by remember { mutableIntStateOf(1) }
+    var dueEpochMs by remember { mutableLongStateOf(DateAndFormatUtils.localNoonDaysFromToday(1)) }
 
+    val modalCs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = modalCs.surface,
+        contentColor = modalCs.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = modalCs.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = modalCs.outline) }
     ) {
         Column(
             modifier = Modifier
@@ -1011,6 +1021,14 @@ private fun AddTaskSheet(
                 }
             }
 
+            CalendarDateField(
+                label = "Due Date",
+                displayText = DateAndFormatUtils.formatFullDate(dueEpochMs),
+                selectedEpochMs = dueEpochMs,
+                onDateSelected = { dueEpochMs = it },
+                testTag = "task_due_date_input"
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1018,9 +1036,10 @@ private fun AddTaskSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(0 to "Today", 1 to "Tomorrow", 3 to "+3 Days", 7 to "Next Week").forEach { (d, lbl) ->
+                    val targetDay = DateAndFormatUtils.localNoonDaysFromToday(d)
                     FilterChip(
-                        selected = daysFromNow == d,
-                        onClick = { daysFromNow = d },
+                        selected = DateAndFormatUtils.isSameLocalDay(dueEpochMs, targetDay),
+                        onClick = { dueEpochMs = targetDay },
                         label = { Text(lbl) }
                     )
                 }
@@ -1049,8 +1068,7 @@ private fun AddTaskSheet(
                 isSaving = isSaving,
                 enabled = title.isNotBlank(),
                 onClick = {
-                    val dueMs = System.currentTimeMillis() + daysFromNow * 86_400_000L
-                    onSave(clientDocId, title.trim(), cadence, priority, dueMs, recurring, notes.trim())
+                    onSave(clientDocId, title.trim(), cadence, priority, dueEpochMs, recurring, notes.trim())
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1074,11 +1092,18 @@ private fun AddReminderSheet(
     var amountText by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(ReminderCategory.BILL) }
     var recurringMonthly by remember { mutableStateOf(true) }
-    var daysFromNow by remember { mutableIntStateOf(3) }
+    var dueEpochMs by remember { mutableLongStateOf(DateAndFormatUtils.localNoonDaysFromToday(3)) }
 
+    val modalCs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = modalCs.surface,
+        contentColor = modalCs.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = modalCs.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = modalCs.outline) }
     ) {
         Column(
             modifier = Modifier
@@ -1122,6 +1147,14 @@ private fun AddReminderSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            CalendarDateField(
+                label = "Due Date",
+                displayText = DateAndFormatUtils.formatFullDate(dueEpochMs),
+                selectedEpochMs = dueEpochMs,
+                onDateSelected = { dueEpochMs = it },
+                testTag = "planner_reminder_due_date_input"
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1129,9 +1162,10 @@ private fun AddReminderSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(1 to "Tomorrow", 3 to "In 3 Days", 7 to "In 7 Days", 30 to "In 30 Days").forEach { (d, lbl) ->
+                    val targetDay = DateAndFormatUtils.localNoonDaysFromToday(d)
                     FilterChip(
-                        selected = daysFromNow == d,
-                        onClick = { daysFromNow = d },
+                        selected = DateAndFormatUtils.isSameLocalDay(dueEpochMs, targetDay),
+                        onClick = { dueEpochMs = targetDay },
                         label = { Text(lbl) }
                     )
                 }
@@ -1152,8 +1186,7 @@ private fun AddReminderSheet(
                 enabled = title.isNotBlank(),
                 onClick = {
                     val amt = amountText.toDoubleOrNull() ?: 0.0
-                    val dueMs = System.currentTimeMillis() + daysFromNow * 86_400_000L
-                    onSave(clientDocId, title.trim(), category, amt, dueMs, recurringMonthly)
+                    onSave(clientDocId, title.trim(), category, amt, dueEpochMs, recurringMonthly)
                 },
                 modifier = Modifier
                     .fillMaxWidth()

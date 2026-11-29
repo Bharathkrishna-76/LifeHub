@@ -32,6 +32,7 @@ class UpdateCacheStore(private val context: Context) {
         val FETCHED_AT_MS = longPreferencesKey("cached_fetched_at_ms")
         val DISMISSED_VERSION_CODE = longPreferencesKey("dismissed_version_code")
         val DISMISSED_AT_MS = longPreferencesKey("dismissed_at_ms")
+        val LAST_NOTIFICATION_AT_MS = longPreferencesKey("last_update_notification_at_ms")
     }
 
     suspend fun loadCachedConfig(): RemoteUpdateConfig? {
@@ -72,5 +73,16 @@ class UpdateCacheStore(private val context: Context) {
     suspend fun loadRemindLater(): Pair<Long, Long> {
         val prefs = context.updateDataStore.data.first()
         return (prefs[Keys.DISMISSED_VERSION_CODE] ?: 0L) to (prefs[Keys.DISMISSED_AT_MS] ?: 0L)
+    }
+
+    suspend fun recordUpdateNotificationSent(nowMs: Long) {
+        context.updateDataStore.edit { prefs ->
+            prefs[Keys.LAST_NOTIFICATION_AT_MS] = nowMs
+        }
+    }
+
+    suspend fun loadLastUpdateNotificationAtMs(): Long {
+        val prefs = context.updateDataStore.data.first()
+        return prefs[Keys.LAST_NOTIFICATION_AT_MS] ?: 0L
     }
 }

@@ -325,7 +325,8 @@ class TripSplitViewModel(
         paidFromWallet: Boolean,
         splitMode: SplitMode,
         shares: List<ExpenseShare>,
-        locationNote: String
+        locationNote: String,
+        dateMillis: Long = System.currentTimeMillis()
     ) {
         val trip = uiState.value.activeTrip ?: return
         val cleanTitle = title.trim().take(80)
@@ -347,7 +348,7 @@ class TripSplitViewModel(
             paidFromWallet = paidFromWallet,
             splitMode = splitMode,
             shares = finalShares,
-            dateMillis = System.currentTimeMillis(),
+            dateMillis = if (dateMillis > 0L) dateMillis else System.currentTimeMillis(),
             locationNote = locationNote.trim().take(120)
         )
         viewModelScope.launch {

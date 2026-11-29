@@ -377,7 +377,10 @@ private fun TripSplitShell(
                 showAddExpenseSheet = false
                 editingExpense = null
             },
-            onSave = { existingId, title, amount, category, paidBy, paidFromWallet, splitMode, shares, note ->
+            onDelete = { expenseId ->
+                viewModel.deleteExpense(expenseId)
+            },
+            onSave = { existingId, title, amount, category, paidBy, paidFromWallet, splitMode, shares, note, dateMillis ->
                 viewModel.saveExpense(
                     existingId = existingId,
                     title = title,
@@ -387,7 +390,8 @@ private fun TripSplitShell(
                     paidFromWallet = paidFromWallet,
                     splitMode = splitMode,
                     shares = shares,
-                    locationNote = note
+                    locationNote = note,
+                    dateMillis = dateMillis
                 )
             }
         )

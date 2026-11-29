@@ -56,6 +56,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -71,11 +72,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,9 +104,11 @@ import com.example.domain.model.ReminderItem
 import com.example.domain.model.TransactionItem
 import com.example.domain.model.TransactionType
 import com.example.domain.util.DateAndFormatUtils
+import com.example.ui.components.CalendarDateField
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.ChampagneGold
 import com.example.ui.components.ChampagneGoldLight
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExpandCollapseChevron
 import com.example.ui.components.FilterActionButton
@@ -145,7 +151,7 @@ fun ExpenseScreen(
     onRefresh: () -> Unit,
     onLoadOlder: () -> Unit,
     onAddTransaction: (String, String, Double, TransactionType, ExpenseCategory, Long, String, Boolean, String, () -> Unit) -> Unit,
-    onUpdateTransaction: (TransactionItem, String, Double, TransactionType, ExpenseCategory, String, Boolean, String, () -> Unit) -> Unit,
+    onUpdateTransaction: (TransactionItem, String, Double, TransactionType, ExpenseCategory, Long, String, Boolean, String, () -> Unit) -> Unit,
     onDeleteTransaction: (String) -> Unit,
     onAddReminder: (String, String, ReminderCategory, Double, Long, Boolean, () -> Unit) -> Unit,
     onToggleReminderPaid: (ReminderItem) -> Unit,
@@ -186,6 +192,7 @@ fun ExpenseScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     var showAddReminderSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionItem?>(null) }
+    var pendingDeleteTransaction by remember { mutableStateOf<TransactionItem?>(null) }
     var sheetDefaultType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var sheetDefaultTripMode by remember { mutableStateOf(false) }
 
@@ -485,7 +492,9 @@ fun ExpenseScreen(
                                 sheetDefaultTripMode = tx.isTripOrEvent
                                 showAddSheet = true
                             },
-                            onDeleteTransaction = onDeleteTransaction
+                            onDeleteTransaction = { tx ->
+                                pendingDeleteTransaction = tx
+                            }
                         )
                     }
 
@@ -962,7 +971,7 @@ fun ExpenseScreen(
                                         sheetDefaultTripMode = tx.isTripOrEvent
                                         showAddSheet = true
                                     },
-                                    onDelete = { onDeleteTransaction(tx.id) }
+                                    onDelete = { pendingDeleteTransaction = tx }
                                 )
                             }
 
@@ -1015,9 +1024,12 @@ fun ExpenseScreen(
                 showAddSheet = false
                 editingTransaction = null
             },
+            onRequestDelete = { tx ->
+                pendingDeleteTransaction = tx
+            },
             onSave = { docId, title, amount, type, category, timestamp, note, isTrip, eventName ->
                 if (editing != null) {
-                    onUpdateTransaction(editing, title, amount, type, category, note, isTrip, eventName) {
+                    onUpdateTransaction(editing, title, amount, type, category, timestamp, note, isTrip, eventName) {
                         showAddSheet = false
                         editingTransaction = null
                     }
@@ -1027,6 +1039,26 @@ fun ExpenseScreen(
                     }
                 }
             }
+        )
+    }
+
+    val txToDelete = pendingDeleteTransaction
+    if (txToDelete != null) {
+        val kindLabel = if (txToDelete.type == TransactionType.INCOME) "income" else "expense"
+        val formattedAmt = DateAndFormatUtils.formatCurrency(txToDelete.amount, symbol)
+        ConfirmDeleteDialog(
+            title = "Delete ${kindLabel.replaceFirstChar { it.uppercase() }}?",
+            message = "Remove \"${txToDelete.title}\" ($formattedAmt) permanently? You can also edit it if you only need to fix a typo.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                onDeleteTransaction(txToDelete.id)
+                pendingDeleteTransaction = null
+                if (editingTransaction?.id == txToDelete.id) {
+                    showAddSheet = false
+                    editingTransaction = null
+                }
+            },
+            onDismiss = { pendingDeleteTransaction = null }
         )
     }
 
@@ -1088,7 +1120,7 @@ internal fun SwipeableTransactionRow(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
                 onDelete()
-                true
+                false
             } else false
         }
     )
@@ -1193,6 +1225,14 @@ internal fun SwipeableTransactionRow(
                     maxLines = 1,
                     softWrap = false
                 )
+                MoreOptionsAction(
+                    options = listOf(
+                        "Edit Entry" to onClick,
+                        "Delete Entry" to onDelete
+                    ),
+                    tint = palette.muted,
+                    buttonTestTag = "tx_more_${transaction.id}"
+                )
             }
         }
     }
@@ -1208,6 +1248,7 @@ private fun AddTransactionSheet(
     currencySymbol: String,
     isSaving: Boolean,
     onDismiss: () -> Unit,
+    onRequestDelete: (TransactionItem) -> Unit,
     onSave: (String, String, Double, TransactionType, ExpenseCategory, Long, String, Boolean, String) -> Unit
 ) {
     val extended = LocalLifeHubColors.current
@@ -1226,6 +1267,9 @@ private fun AddTransactionSheet(
         mutableStateOf(
             existing?.amount?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: ""
         )
+    }
+    var selectedTimestampMs by remember(existing?.id) {
+        mutableLongStateOf(existing?.timestampEpochMs ?: System.currentTimeMillis())
     }
     var note by remember(existing?.id) { mutableStateOf(existing?.note ?: "") }
     var selectedCategory by remember(existing?.id, defaultIsTripOrEvent) {
@@ -1252,7 +1296,13 @@ private fun AddTransactionSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = cs.surface,
+        contentColor = cs.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = cs.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = cs.outline) }
     ) {
         Column(
             modifier = Modifier
@@ -1404,6 +1454,17 @@ private fun AddTransactionSheet(
                     .testTag("tx_amount_input")
             )
 
+            CalendarDateField(
+                label = "Date",
+                displayText = DateAndFormatUtils.formatFullDate(selectedTimestampMs),
+                selectedEpochMs = selectedTimestampMs,
+                preserveTimeOfDayFrom = selectedTimestampMs,
+                onDateSelected = { selectedTimestampMs = it },
+                accentColor = goldAccent,
+                onAccentColor = if (extended.isDark) Color(0xFF14110A) else Color.White,
+                testTag = "tx_date_input"
+            )
+
             Text("Category", style = MaterialTheme.typography.labelLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(categories, key = { it.name }) { cat ->
@@ -1454,7 +1515,7 @@ private fun AddTransactionSheet(
                         parsedAmount,
                         type,
                         selectedCategory,
-                        existing?.timestampEpochMs ?: System.currentTimeMillis(),
+                        selectedTimestampMs,
                         note.trim(),
                         isTripOrEvent,
                         cleanEvent
@@ -1464,6 +1525,32 @@ private fun AddTransactionSheet(
                     .fillMaxWidth()
                     .testTag("save_tx_button")
             )
+
+            if (existing != null) {
+                OutlinedButton(
+                    onClick = { onRequestDelete(existing) },
+                    enabled = !isSaving,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, cs.error.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("delete_tx_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = cs.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (type == TransactionType.INCOME) "Delete Income Entry" else "Delete Expense Entry",
+                        color = cs.error,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
             Spacer(Modifier.height(20.dp))
         }

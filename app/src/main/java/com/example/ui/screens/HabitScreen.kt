@@ -55,6 +55,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -754,9 +755,16 @@ private fun AddHabitSheet(
     )
     val colorOptions = listOf("#00F0FF", "#FF008C", "#FCEE0A", "#00E59B", "#B8FF3B", "#8B5CF6")
 
+    val modalCs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = modalCs.surface,
+        contentColor = modalCs.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = modalCs.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = modalCs.outline) }
     ) {
         Column(
             modifier = Modifier

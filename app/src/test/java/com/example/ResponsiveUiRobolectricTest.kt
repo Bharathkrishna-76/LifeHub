@@ -559,7 +559,7 @@ class ResponsiveUiRobolectricTest {
                             onRefresh = {},
                             onLoadOlder = {},
                             onAddTransaction = { _, _, _, _, _, _, _, _, _, _ -> },
-                            onUpdateTransaction = { _, _, _, _, _, _, _, _, _ -> },
+                            onUpdateTransaction = { _, _, _, _, _, _, _, _, _, _ -> },
                             onDeleteTransaction = {},
                             onAddReminder = { _, _, _, _, _, _, _ -> },
                             onToggleReminderPaid = {},
