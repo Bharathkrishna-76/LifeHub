@@ -142,6 +142,25 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidTripSplit(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 80 &&
+             data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 80 &&
+             data.startDateLabel is string && data.startDateLabel.size() <= 32 &&
+             data.endDateLabel is string && data.endDateLabel.size() <= 32 &&
+             data.totalBudget is number && data.totalBudget >= 0 && data.totalBudget <= 100000000 &&
+             data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 4 &&
+             data.coverName is string && data.coverName in ['COASTAL', 'ALPINE', 'KYOTO', 'DESERT'] &&
+             data.waypoints is list && data.waypoints.size() <= 20 &&
+             (data.waypoints.size() == 0 || (data.waypoints[0] is string && data.waypoints[0].size() <= 60)) &&
+             data.createdAtMs is int && data.createdAtMs > 0 && data.createdAtMs <= 4102444800000 &&
+             data.updatedAtMs is int && data.updatedAtMs > 0 && data.updatedAtMs <= 4102444800000 &&
+             data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 400000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- USER-SCOPED COLLECTIONS ---
     match /users/{userId} {
 
@@ -305,6 +324,37 @@ service cloud.firestore {
                            'themeMode', 'notificationsEnabled', 'currencySymbol', 'monthlyBudget', 'separateTripEventLedger', 'updatedAt'
                          ]);
         allow delete: if isOwner(userId) && docId == 'preferences';
+      }
+
+      // 9. TripSplit / Travel Nest cloud backup (1 atomic document per trip)
+      match /tripsplit/{tripId} {
+        allow get: if isOwner(userId) && isValidId(tripId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(tripId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'destination', 'origin', 'startDateLabel', 'endDateLabel',
+                           'totalBudget', 'currencySymbol', 'coverName', 'waypoints',
+                           'createdAtMs', 'updatedAtMs', 'payloadJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'destination', 'origin', 'startDateLabel', 'endDateLabel',
+                           'totalBudget', 'currencySymbol', 'coverName', 'waypoints',
+                           'createdAtMs', 'updatedAtMs', 'payloadJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTripSplit(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(tripId) &&
+                         isValidTripSplit(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAtMs == existing().createdAtMs &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'destination', 'origin', 'startDateLabel', 'endDateLabel',
+                           'totalBudget', 'currencySymbol', 'coverName', 'waypoints',
+                           'updatedAtMs', 'payloadJson', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(tripId);
       }
     }
   }

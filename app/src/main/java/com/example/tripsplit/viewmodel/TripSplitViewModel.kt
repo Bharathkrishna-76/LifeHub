@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.LifeHubApplication
 import com.example.tripsplit.components.formatTripMoney
 import com.example.tripsplit.data.TripSplitDatabase
 import com.example.tripsplit.data.TripSplitPreferences
@@ -22,7 +23,7 @@ import com.example.tripsplit.domain.TripSummaryMetrics
 import com.example.tripsplit.domain.WalletEntry
 import com.example.tripsplit.domain.WalletEntryType
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class TripCardOverview(
@@ -145,6 +147,12 @@ class TripSplitViewModel(
         initialValue = TripSplitUiState(themePreference = preferences.themePreference.value)
     )
 
+    init {
+        viewModelScope.launch {
+            repository.syncFromCloud(force = false)
+        }
+    }
+
     fun toggleTheme() {
         preferences.toggleLightDark()
     }
@@ -161,9 +169,13 @@ class TripSplitViewModel(
         if (_isRefreshing.value) return
         viewModelScope.launch {
             _isRefreshing.value = true
-            delay(450L)
+            val synced = repository.syncFromCloud(force = true)
             _isRefreshing.value = false
-            _statusBanner.value = "Travel Nest ledger up to date"
+            _statusBanner.value = if (synced) {
+                "Travel Nest synced with cloud"
+            } else {
+                "Saved locally — will sync when online"
+            }
         }
     }
 
@@ -244,32 +256,41 @@ class TripSplitViewModel(
             )
         }
 
-        viewModelScope.launch {
-            repository.createTripWithMembers(trip, members)
-            if (safeDeposit > 0.0 && members.isNotEmpty()) {
-                val perMember = DebtSimplifier.round2(safeDeposit / members.size)
-                members.forEachIndexed { idx, member ->
-                    val depositAmt = if (idx == 0) {
-                        DebtSimplifier.round2(safeDeposit - perMember * (members.size - 1))
-                    } else {
-                        perMember
-                    }
-                    if (depositAmt > 0.0) {
-                        repository.upsertWalletEntry(
-                            WalletEntry(
-                                id = UUID.randomUUID().toString(),
-                                tripId = tripId,
-                                memberId = member.id,
-                                amount = depositAmt,
-                                type = WalletEntryType.DEPOSIT,
-                                note = "Initial trip pool",
-                                createdAt = now + idx
-                            )
-                        )
-                    }
+        val initialWalletEntries = if (safeDeposit > 0.0 && members.isNotEmpty()) {
+            val perMember = DebtSimplifier.round2(safeDeposit / members.size)
+            members.mapIndexedNotNull { idx, member ->
+                val depositAmt = if (idx == 0) {
+                    DebtSimplifier.round2(safeDeposit - perMember * (members.size - 1))
+                } else {
+                    perMember
+                }
+                if (depositAmt > 0.0) {
+                    WalletEntry(
+                        id = UUID.randomUUID().toString(),
+                        tripId = tripId,
+                        memberId = member.id,
+                        amount = depositAmt,
+                        type = WalletEntryType.DEPOSIT,
+                        note = "Initial trip pool",
+                        createdAt = now + idx
+                    )
+                } else {
+                    null
                 }
             }
-            preferences.setActiveTripId(tripId)
+        } else {
+            emptyList()
+        }
+
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                preferences.setActiveTripId(tripId)
+                repository.createTripWithMembers(
+                    trip = trip,
+                    members = members,
+                    initialWalletEntries = initialWalletEntries
+                )
+            }
             _statusBanner.value = "Trip \"$cleanTitle\" ready for departure"
         }
     }
@@ -451,9 +472,12 @@ class TripSplitViewModel(
     class Factory(private val context: Context) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            val db = TripSplitDatabase.getInstance(context)
-            val repo = TripSplitRepository(db.tripSplitDao())
-            val prefs = TripSplitPreferences.getInstance(context)
+            val app = context.applicationContext as? LifeHubApplication
+            val prefs = app?.container?.tripSplitPreferences ?: TripSplitPreferences.getInstance(context)
+            val repo = app?.container?.tripSplitRepository ?: TripSplitRepository(
+                dao = TripSplitDatabase.getInstance(context).tripSplitDao(),
+                preferences = prefs
+            )
             return TripSplitViewModel(repo, prefs) as T
         }
     }

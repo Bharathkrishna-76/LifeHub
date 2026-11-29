@@ -7,6 +7,9 @@ import com.example.data.local.PreferencesManager
 import com.example.data.remote.NetworkMonitor
 import com.example.data.repository.LifeHubRepository
 import com.example.data.worker.ReminderScheduler
+import com.example.tripsplit.data.TripSplitDatabase
+import com.example.tripsplit.data.TripSplitPreferences
+import com.example.tripsplit.data.TripSplitRepository
 import com.example.update.AppUpdateManager
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
@@ -54,6 +57,19 @@ class AppContainer(context: Context) {
 
     val appUpdateManager: AppUpdateManager by lazy {
         AppUpdateManager(appContext)
+    }
+
+    val tripSplitPreferences: TripSplitPreferences by lazy {
+        TripSplitPreferences.getInstance(appContext)
+    }
+
+    val tripSplitRepository: TripSplitRepository by lazy {
+        TripSplitRepository(
+            dao = TripSplitDatabase.getInstance(appContext).tripSplitDao(),
+            preferences = tripSplitPreferences,
+            firestore = firestore,
+            networkMonitor = networkMonitor
+        )
     }
 
     val repository: LifeHubRepository by lazy {

@@ -546,3 +546,182 @@ test("Hardened rules: anonymous auth blocked, singleton docIds enforced, invalid
   await assertFails(aliceDb.collection("admin_config").doc("keys").set({ hack: true }));
 });
 
+test("TripSplit: Kotlin-aligned create, list, update preserving immutable fields, delete, and strict guards", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(10000);
+  const createdAtMs = Date.now() - 10000;
+  const tripRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("tripsplit")
+    .doc("trip_xyz_001");
+
+  const payloadV1 = JSON.stringify({
+    v: 1,
+    members: [{ id: "m1", name: "You", colorIndex: 0, isSelf: true }],
+    expenses: [],
+    walletEntries: [],
+    settlements: [],
+  });
+
+  // 1. Valid create matching TripSplitCloudCodec.buildCreateFields
+  await assertSucceeds(
+    tripRef.set({
+      userId: ALICE_UID,
+      title: "xyz",
+      destination: "Goa",
+      origin: "Bengaluru",
+      startDateLabel: "Dec 12",
+      endDateLabel: "Dec 15",
+      totalBudget: 25000,
+      currencySymbol: "₹",
+      coverName: "COASTAL",
+      waypoints: ["Panaji", "Baga"],
+      createdAtMs,
+      updatedAtMs: createdAtMs,
+      payloadJson: payloadV1,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 2. Owner list query ordered by createdAtMs DESC limited to 50
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("tripsplit")
+      .orderBy("createdAtMs", "desc")
+      .limit(50)
+      .get()
+  );
+
+  // 3. Valid update (adding expense into payloadJson) matching TripSplitCloudCodec.buildUpdateFields
+  const payloadV2 = JSON.stringify({
+    v: 1,
+    members: [{ id: "m1", name: "You", colorIndex: 0, isSelf: true }],
+    expenses: [
+      {
+        id: "e1",
+        title: "Beach Dinner",
+        amount: 1450,
+        categoryName: "DINING",
+        paidByMemberId: "m1",
+        paidFromWallet: false,
+        splitModeName: "EQUAL",
+        shares: [{ memberId: "m1", amount: 1450 }],
+        dateMillis: Date.now() - 5000,
+        locationNote: "Baga",
+      },
+    ],
+    walletEntries: [],
+    settlements: [],
+  });
+  await assertSucceeds(
+    tripRef.update({
+      title: "xyz",
+      destination: "Goa",
+      origin: "Bengaluru",
+      startDateLabel: "Dec 12",
+      endDateLabel: "Dec 15",
+      totalBudget: 25000,
+      currencySymbol: "₹",
+      coverName: "COASTAL",
+      waypoints: ["Panaji", "Baga"],
+      updatedAtMs: Date.now() - 1000,
+      payloadJson: payloadV2,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 4. Reject immutable createdAtMs tampering on update
+  await assertFails(
+    tripRef.update({
+      createdAtMs: createdAtMs + 5000,
+      updatedAtMs: Date.now() - 500,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 5. Reject ghost field injection on update
+  await assertFails(
+    tripRef.update({
+      isAdminTrip: true,
+      updatedAtMs: Date.now() - 500,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 6. Reject invalid coverName enum on create
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("tripsplit")
+      .doc("trip_bad_cover")
+      .set({
+        userId: ALICE_UID,
+        title: "Bad Cover",
+        destination: "Mars",
+        origin: "Earth",
+        startDateLabel: "Jan 1",
+        endDateLabel: "Jan 2",
+        totalBudget: 1000,
+        currencySymbol: "₹",
+        coverName: "INVALID_COVER",
+        waypoints: [],
+        createdAtMs,
+        updatedAtMs: createdAtMs,
+        payloadJson: "{}",
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // 7. Reject oversized payloadJson (> 400000 chars)
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("tripsplit")
+      .doc("trip_huge")
+      .set({
+        userId: ALICE_UID,
+        title: "Huge",
+        destination: "Goa",
+        origin: "Blr",
+        startDateLabel: "Jan 1",
+        endDateLabel: "Jan 2",
+        totalBudget: 1000,
+        currencySymbol: "₹",
+        coverName: "COASTAL",
+        waypoints: [],
+        createdAtMs,
+        updatedAtMs: createdAtMs,
+        payloadJson: "x".repeat(400005),
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // 8. Cross-user & unauthenticated isolation: Bob and unauth cannot read, list, update, or delete
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("tripsplit").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("tripsplit").doc("trip_xyz_001").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("tripsplit").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("tripsplit").doc("trip_xyz_001").delete()
+  );
+
+  // 9. Owner delete succeeds
+  await assertSucceeds(tripRef.delete());
+});
+
+

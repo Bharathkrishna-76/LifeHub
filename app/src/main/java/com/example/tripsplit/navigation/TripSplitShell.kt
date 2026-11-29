@@ -103,11 +103,13 @@ private enum class TripSplitTab(
 
 @Composable
 fun TripSplitRoot(
+    currentUserId: String,
     travelerFirstName: String,
     onSwitchToDailyExpenses: () -> Unit
 ) {
     val context = LocalContext.current
     val viewModel: TripSplitViewModel = viewModel(
+        key = "tripsplit_$currentUserId",
         factory = TripSplitViewModel.Factory(context)
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()

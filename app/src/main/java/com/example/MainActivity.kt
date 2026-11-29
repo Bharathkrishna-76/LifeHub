@@ -135,6 +135,22 @@ fun LifeHubRootApp() {
                     app.container.repository.wipeAllLocalAccountData(context)
                 }
             )
+        } else {
+            // Reconcile any offline TripSplit trips as soon as the session is verified
+            rootScope.launch {
+                app.container.tripSplitRepository.syncFromCloud(force = false)
+            }
+        }
+    }
+
+    // Automatically flush offline queues for BOTH Daily Expenses and TripSplit whenever connectivity returns
+    val isOnline by app.container.networkMonitor.isOnline.collectAsStateWithLifecycle(
+        initialValue = app.container.networkMonitor.isCurrentlyOnline()
+    )
+    LaunchedEffect(verifiedUid, isOnline) {
+        if (verifiedUid != null && isOnline) {
+            app.container.repository.flushPendingSyncQueue()
+            app.container.tripSplitRepository.syncFromCloud(force = false)
         }
     }
 
@@ -155,6 +171,8 @@ fun LifeHubRootApp() {
                                 app.container.repository.wipeAllLocalAccountData(context)
                             }
                         )
+                    } else {
+                        app.container.tripSplitRepository.syncFromCloud(force = false)
                     }
                 }
             }
@@ -229,6 +247,7 @@ fun LifeHubRootApp() {
                                 ?: "Traveler"
 
                             TripSplitRoot(
+                                currentUserId = user.uid,
                                 travelerFirstName = travelerName,
                                 onSwitchToDailyExpenses = {
                                     tripSplitPrefs.setAppMode(AppMode.DAILY_EXPENSES)

@@ -765,7 +765,7 @@ class LifeHubViewModel(
     }
 
     suspend fun wipeLocalDataOnSignOut(context: Context) {
-        repository.wipeAllLocalAccountData(context)
+        repository.wipeAllLocalAccountData(context, flushBeforeWipe = true)
     }
 
     fun clearCachesOnSignOut() {

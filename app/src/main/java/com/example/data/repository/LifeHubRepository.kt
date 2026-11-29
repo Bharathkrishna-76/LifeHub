@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.LifeHubApplication
 import com.example.data.export.ExportAndShareHelper
 import com.example.data.local.AchievementEntity
 import com.example.data.local.HabitEntity
@@ -35,9 +36,11 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -45,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 data class TransactionPageResult(
@@ -169,6 +173,7 @@ class LifeHubRepository(
         } catch (e: Exception) {
             return Result.failure(e)
         }
+        syncEngine.flushPendingQueue(uid)
         return syncEngine.syncProfileAndSettingsSmart(uid, forceRefresh)
     }
 
@@ -205,6 +210,7 @@ class LifeHubRepository(
         } catch (e: Exception) {
             return Result.failure(e)
         }
+        syncEngine.flushPendingQueue(uid)
         return syncEngine.syncCoreModulesSmart(uid, manualRefresh, fullReconcile)
     }
 
@@ -253,7 +259,8 @@ class LifeHubRepository(
         }
 
         val docId = sanitizeDocId(clientDocId)
-        val monthKey = DateAndFormatUtils.monthKeyFromEpoch(timestampEpochMs)
+        val safeTimestampMs = timestampEpochMs.coerceIn(1L, MAX_EPOCH_MS)
+        val monthKey = DateAndFormatUtils.monthKeyFromEpoch(safeTimestampMs)
         var docPath = "users/unauthenticated/transactions/$docId"
         try {
             val uid = requireUserId()
@@ -261,24 +268,6 @@ class LifeHubRepository(
             val cleanNote = note.trim().take(240).ifBlank { null }
             val cleanEvent = if (isTripOrEvent) eventName.trim().take(60).ifBlank { null } else null
 
-            // 1. Update Room immediately -> UI reflects instantly (0 network wait)
-            localDb.transactionDao().upsert(
-                TransactionEntity(
-                    id = docId,
-                    userId = uid,
-                    title = cleanTitle,
-                    amount = amount,
-                    type = type.name,
-                    category = category.name,
-                    monthKey = monthKey,
-                    timestampEpochMs = timestampEpochMs,
-                    note = cleanNote ?: "",
-                    isTripOrEvent = isTripOrEvent,
-                    eventName = cleanEvent ?: ""
-                )
-            )
-
-            // 2. Enqueue deterministic CREATE in offline-safe outbox & flush in background
             val payload = mapOf<String, Any?>(
                 "userId" to uid,
                 "title" to cleanTitle,
@@ -286,19 +275,40 @@ class LifeHubRepository(
                 "type" to type.name,
                 "category" to category.name,
                 "monthKey" to monthKey,
-                "timestampEpochMs" to timestampEpochMs,
+                "timestampEpochMs" to safeTimestampMs,
                 "note" to cleanNote,
                 "isTripOrEvent" to isTripOrEvent,
                 "eventName" to cleanEvent
             ).filterValues { it != null }
 
-            syncEngine.enqueueOperation(
-                userId = uid,
-                collectionName = "transactions",
-                docId = docId,
-                operation = FirestoreSyncEngine.OP_CREATE,
-                fields = payload
-            )
+            // Atomically persist to Room AND enqueue Firestore CREATE so mode switch / cancellation
+            // can never leave a record local-only without cloud sync.
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.transactionDao().upsert(
+                        TransactionEntity(
+                            id = docId,
+                            userId = uid,
+                            title = cleanTitle,
+                            amount = amount,
+                            type = type.name,
+                            category = category.name,
+                            monthKey = monthKey,
+                            timestampEpochMs = safeTimestampMs,
+                            note = cleanNote ?: "",
+                            isTripOrEvent = isTripOrEvent,
+                            eventName = cleanEvent ?: ""
+                        )
+                    )
+                    syncEngine.enqueueOperation(
+                        userId = uid,
+                        collectionName = "transactions",
+                        docId = docId,
+                        operation = FirestoreSyncEngine.OP_CREATE,
+                        fields = payload
+                    )
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -330,7 +340,8 @@ class LifeHubRepository(
             return@withWriteGuard Result.failure(IllegalArgumentException("Enter a valid amount"))
         }
 
-        val safeTimestampMs = if (timestampEpochMs > 0L) timestampEpochMs else existing.timestampEpochMs
+        val safeTimestampMs = (if (timestampEpochMs > 0L) timestampEpochMs else existing.timestampEpochMs)
+            .coerceIn(1L, MAX_EPOCH_MS)
         val updatedMonthKey = DateAndFormatUtils.monthKeyFromEpoch(safeTimestampMs)
 
         var docPath = "users/unauthenticated/transactions/${existing.id}"
@@ -339,23 +350,6 @@ class LifeHubRepository(
             docPath = "users/$uid/transactions/${existing.id}"
             val cleanNote = note.trim().take(240)
             val cleanEvent = if (isTripOrEvent) eventName.trim().take(60) else ""
-
-            // Update ONLY the single affected Room record
-            localDb.transactionDao().upsert(
-                TransactionEntity(
-                    id = existing.id,
-                    userId = uid,
-                    title = cleanTitle,
-                    amount = amount,
-                    type = type.name,
-                    category = category.name,
-                    monthKey = updatedMonthKey,
-                    timestampEpochMs = safeTimestampMs,
-                    note = cleanNote,
-                    isTripOrEvent = isTripOrEvent,
-                    eventName = cleanEvent
-                )
-            )
 
             val updateFields = mutableMapOf<String, Any?>(
                 "title" to cleanTitle,
@@ -369,13 +363,32 @@ class LifeHubRepository(
                 "eventName" to cleanEvent
             )
 
-            syncEngine.enqueueOperation(
-                userId = uid,
-                collectionName = "transactions",
-                docId = existing.id,
-                operation = FirestoreSyncEngine.OP_UPDATE,
-                fields = updateFields
-            )
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.transactionDao().upsert(
+                        TransactionEntity(
+                            id = existing.id,
+                            userId = uid,
+                            title = cleanTitle,
+                            amount = amount,
+                            type = type.name,
+                            category = category.name,
+                            monthKey = updatedMonthKey,
+                            timestampEpochMs = safeTimestampMs,
+                            note = cleanNote,
+                            isTripOrEvent = isTripOrEvent,
+                            eventName = cleanEvent
+                        )
+                    )
+                    syncEngine.enqueueOperation(
+                        userId = uid,
+                        collectionName = "transactions",
+                        docId = existing.id,
+                        operation = FirestoreSyncEngine.OP_UPDATE,
+                        fields = updateFields
+                    )
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -391,13 +404,17 @@ class LifeHubRepository(
         try {
             val uid = requireUserId()
             docPath = "users/$uid/transactions/$transactionId"
-            localDb.transactionDao().deleteById(uid, transactionId)
-            syncEngine.enqueueOperation(
-                userId = uid,
-                collectionName = "transactions",
-                docId = transactionId,
-                operation = FirestoreSyncEngine.OP_DELETE
-            )
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.transactionDao().deleteById(uid, transactionId)
+                    syncEngine.enqueueOperation(
+                        userId = uid,
+                        collectionName = "transactions",
+                        docId = transactionId,
+                        operation = FirestoreSyncEngine.OP_DELETE
+                    )
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -424,19 +441,6 @@ class LifeHubRepository(
         try {
             val uid = requireUserId()
             docPath = "users/$uid/habits/$docId"
-            localDb.habitDao().upsert(
-                HabitEntity(
-                    id = docId,
-                    userId = uid,
-                    title = cleanTitle,
-                    iconKey = iconKey.take(30).ifBlank { "check" },
-                    colorHex = safeColor,
-                    targetDaysPerWeek = safeTarget,
-                    currentStreak = 0,
-                    longestStreak = 0,
-                    completedDatesCsv = ""
-                )
-            )
             val payload = mapOf<String, Any?>(
                 "userId" to uid,
                 "title" to cleanTitle,
@@ -447,7 +451,24 @@ class LifeHubRepository(
                 "longestStreak" to 0L,
                 "completedDates" to emptyList<String>()
             )
-            syncEngine.enqueueOperation(uid, "habits", docId, FirestoreSyncEngine.OP_CREATE, payload)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.habitDao().upsert(
+                        HabitEntity(
+                            id = docId,
+                            userId = uid,
+                            title = cleanTitle,
+                            iconKey = iconKey.take(30).ifBlank { "check" },
+                            colorHex = safeColor,
+                            targetDaysPerWeek = safeTarget,
+                            currentStreak = 0,
+                            longestStreak = 0,
+                            completedDatesCsv = ""
+                        )
+                    )
+                    syncEngine.enqueueOperation(uid, "habits", docId, FirestoreSyncEngine.OP_CREATE, payload)
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -474,30 +495,34 @@ class LifeHubRepository(
                 val (currentStreak, longestStreak) = DateAndFormatUtils.calculateStreaks(boundedDates)
                 val finalLongest = maxOf(longestStreak, habit.longestStreak)
 
-                localDb.habitDao().upsert(
-                    HabitEntity(
-                        id = habit.id,
-                        userId = uid,
-                        title = habit.title,
-                        iconKey = habit.iconKey,
-                        colorHex = habit.colorHex,
-                        targetDaysPerWeek = habit.targetDaysPerWeek,
-                        currentStreak = currentStreak,
-                        longestStreak = finalLongest,
-                        completedDatesCsv = boundedDates.joinToString(",")
-                    )
-                )
-                syncEngine.enqueueOperation(
-                    userId = uid,
-                    collectionName = "habits",
-                    docId = habit.id,
-                    operation = FirestoreSyncEngine.OP_UPDATE,
-                    fields = mapOf(
-                        "completedDates" to boundedDates,
-                        "currentStreak" to currentStreak.toLong(),
-                        "longestStreak" to finalLongest.toLong()
-                    )
-                )
+                withContext(NonCancellable) {
+                    localDb.withTransaction {
+                        localDb.habitDao().upsert(
+                            HabitEntity(
+                                id = habit.id,
+                                userId = uid,
+                                title = habit.title,
+                                iconKey = habit.iconKey,
+                                colorHex = habit.colorHex,
+                                targetDaysPerWeek = habit.targetDaysPerWeek,
+                                currentStreak = currentStreak,
+                                longestStreak = finalLongest,
+                                completedDatesCsv = boundedDates.joinToString(",")
+                            )
+                        )
+                        syncEngine.enqueueOperation(
+                            userId = uid,
+                            collectionName = "habits",
+                            docId = habit.id,
+                            operation = FirestoreSyncEngine.OP_UPDATE,
+                            fields = mapOf(
+                                "completedDates" to boundedDates,
+                                "currentStreak" to currentStreak.toLong(),
+                                "longestStreak" to finalLongest.toLong()
+                            )
+                        )
+                    }
+                }
                 triggerBackgroundFlush(uid)
                 Result.success(Unit)
             } catch (e: CancellationException) {
@@ -513,8 +538,12 @@ class LifeHubRepository(
         try {
             val uid = requireUserId()
             docPath = "users/$uid/habits/$habitId"
-            localDb.habitDao().deleteById(uid, habitId)
-            syncEngine.enqueueOperation(uid, "habits", habitId, FirestoreSyncEngine.OP_DELETE)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.habitDao().deleteById(uid, habitId)
+                    syncEngine.enqueueOperation(uid, "habits", habitId, FirestoreSyncEngine.OP_DELETE)
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -546,18 +575,6 @@ class LifeHubRepository(
         try {
             val uid = requireUserId()
             docPath = "users/$uid/goals/$docId"
-            localDb.goalDao().upsert(
-                SavingsGoalEntity(
-                    id = docId,
-                    userId = uid,
-                    title = cleanTitle,
-                    category = category.key,
-                    targetAmount = targetAmount,
-                    savedAmount = safeSaved,
-                    completed = completed,
-                    targetMonth = cleanTargetMonth
-                )
-            )
             val payload = mapOf<String, Any?>(
                 "userId" to uid,
                 "title" to cleanTitle,
@@ -567,7 +584,23 @@ class LifeHubRepository(
                 "completed" to completed,
                 "targetMonth" to cleanTargetMonth
             )
-            syncEngine.enqueueOperation(uid, "goals", docId, FirestoreSyncEngine.OP_CREATE, payload)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.goalDao().upsert(
+                        SavingsGoalEntity(
+                            id = docId,
+                            userId = uid,
+                            title = cleanTitle,
+                            category = category.key,
+                            targetAmount = targetAmount,
+                            savedAmount = safeSaved,
+                            completed = completed,
+                            targetMonth = cleanTargetMonth
+                        )
+                    )
+                    syncEngine.enqueueOperation(uid, "goals", docId, FirestoreSyncEngine.OP_CREATE, payload)
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -593,28 +626,32 @@ class LifeHubRepository(
             val nowCompleted = newSaved >= goal.targetAmount
             val justCompleted = !goal.completed && nowCompleted
 
-            localDb.goalDao().upsert(
-                SavingsGoalEntity(
-                    id = goal.id,
-                    userId = uid,
-                    title = goal.title,
-                    category = goal.category.key,
-                    targetAmount = goal.targetAmount,
-                    savedAmount = newSaved,
-                    completed = nowCompleted,
-                    targetMonth = goal.targetMonth
-                )
-            )
-            syncEngine.enqueueOperation(
-                userId = uid,
-                collectionName = "goals",
-                docId = goal.id,
-                operation = FirestoreSyncEngine.OP_UPDATE,
-                fields = mapOf(
-                    "savedAmount" to newSaved,
-                    "completed" to nowCompleted
-                )
-            )
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.goalDao().upsert(
+                        SavingsGoalEntity(
+                            id = goal.id,
+                            userId = uid,
+                            title = goal.title,
+                            category = goal.category.key,
+                            targetAmount = goal.targetAmount,
+                            savedAmount = newSaved,
+                            completed = nowCompleted,
+                            targetMonth = goal.targetMonth
+                        )
+                    )
+                    syncEngine.enqueueOperation(
+                        userId = uid,
+                        collectionName = "goals",
+                        docId = goal.id,
+                        operation = FirestoreSyncEngine.OP_UPDATE,
+                        fields = mapOf(
+                            "savedAmount" to newSaved,
+                            "completed" to nowCompleted
+                        )
+                    )
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(justCompleted)
         } catch (e: CancellationException) {
@@ -630,8 +667,12 @@ class LifeHubRepository(
         try {
             val uid = requireUserId()
             docPath = "users/$uid/goals/$goalId"
-            localDb.goalDao().deleteById(uid, goalId)
-            syncEngine.enqueueOperation(uid, "goals", goalId, FirestoreSyncEngine.OP_DELETE)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.goalDao().deleteById(uid, goalId)
+                    syncEngine.enqueueOperation(uid, "goals", goalId, FirestoreSyncEngine.OP_DELETE)
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -655,34 +696,39 @@ class LifeHubRepository(
         if (cleanTitle.isBlank()) return@withWriteGuard Result.failure(IllegalArgumentException("Enter task title"))
         val docId = sanitizeDocId(clientDocId)
         val cleanNotes = notes.trim().take(300).ifBlank { null }
+        val safeDueMs = dueDateEpochMs.coerceIn(0L, MAX_EPOCH_MS)
         var docPath = "users/unauthenticated/tasks/$docId"
         try {
             val uid = requireUserId()
             docPath = "users/$uid/tasks/$docId"
-            localDb.taskDao().upsert(
-                TaskEntity(
-                    id = docId,
-                    userId = uid,
-                    title = cleanTitle,
-                    cadence = cadence.name,
-                    priority = priority.name,
-                    status = TaskStatus.TODO.name,
-                    dueDateEpochMs = dueDateEpochMs.coerceAtLeast(0L),
-                    recurring = recurring,
-                    notes = cleanNotes ?: ""
-                )
-            )
             val payload = mapOf<String, Any?>(
                 "userId" to uid,
                 "title" to cleanTitle,
                 "cadence" to cadence.name,
                 "priority" to priority.name,
                 "status" to TaskStatus.TODO.name,
-                "dueDateEpochMs" to dueDateEpochMs.coerceAtLeast(0L),
+                "dueDateEpochMs" to safeDueMs,
                 "recurring" to recurring,
                 "notes" to cleanNotes
             ).filterValues { it != null }
-            syncEngine.enqueueOperation(uid, "tasks", docId, FirestoreSyncEngine.OP_CREATE, payload)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.taskDao().upsert(
+                        TaskEntity(
+                            id = docId,
+                            userId = uid,
+                            title = cleanTitle,
+                            cadence = cadence.name,
+                            priority = priority.name,
+                            status = TaskStatus.TODO.name,
+                            dueDateEpochMs = safeDueMs,
+                            recurring = recurring,
+                            notes = cleanNotes ?: ""
+                        )
+                    )
+                    syncEngine.enqueueOperation(uid, "tasks", docId, FirestoreSyncEngine.OP_CREATE, payload)
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -699,26 +745,30 @@ class LifeHubRepository(
             try {
                 val uid = requireUserId()
                 docPath = "users/$uid/tasks/${task.id}"
-                localDb.taskDao().upsert(
-                    TaskEntity(
-                        id = task.id,
-                        userId = uid,
-                        title = task.title,
-                        cadence = task.cadence.name,
-                        priority = task.priority.name,
-                        status = newStatus.name,
-                        dueDateEpochMs = task.dueDateEpochMs,
-                        recurring = task.recurring,
-                        notes = task.notes
-                    )
-                )
-                syncEngine.enqueueOperation(
-                    userId = uid,
-                    collectionName = "tasks",
-                    docId = task.id,
-                    operation = FirestoreSyncEngine.OP_UPDATE,
-                    fields = mapOf("status" to newStatus.name)
-                )
+                withContext(NonCancellable) {
+                    localDb.withTransaction {
+                        localDb.taskDao().upsert(
+                            TaskEntity(
+                                id = task.id,
+                                userId = uid,
+                                title = task.title,
+                                cadence = task.cadence.name,
+                                priority = task.priority.name,
+                                status = newStatus.name,
+                                dueDateEpochMs = task.dueDateEpochMs,
+                                recurring = task.recurring,
+                                notes = task.notes
+                            )
+                        )
+                        syncEngine.enqueueOperation(
+                            userId = uid,
+                            collectionName = "tasks",
+                            docId = task.id,
+                            operation = FirestoreSyncEngine.OP_UPDATE,
+                            fields = mapOf("status" to newStatus.name)
+                        )
+                    }
+                }
                 triggerBackgroundFlush(uid)
                 Result.success(Unit)
             } catch (e: CancellationException) {
@@ -734,8 +784,12 @@ class LifeHubRepository(
         try {
             val uid = requireUserId()
             docPath = "users/$uid/tasks/$taskId"
-            localDb.taskDao().deleteById(uid, taskId)
-            syncEngine.enqueueOperation(uid, "tasks", taskId, FirestoreSyncEngine.OP_DELETE)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.taskDao().deleteById(uid, taskId)
+                    syncEngine.enqueueOperation(uid, "tasks", taskId, FirestoreSyncEngine.OP_DELETE)
+                }
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -760,7 +814,7 @@ class LifeHubRepository(
         if (cleanTitle.isBlank()) return@withWriteGuard Result.failure(IllegalArgumentException("Enter reminder title"))
         val docId = sanitizeDocId(clientDocId)
         val safeAmount = if (amount.isFinite()) amount.coerceIn(0.0, 100_000_000.0) else 0.0
-        val safeDue = dueDateEpochMs.coerceAtLeast(System.currentTimeMillis() + 10_000L)
+        val safeDue = dueDateEpochMs.coerceIn(System.currentTimeMillis() + 10_000L, MAX_EPOCH_MS)
         var docPath = "users/unauthenticated/reminders/$docId"
         try {
             val uid = requireUserId()
@@ -775,10 +829,6 @@ class LifeHubRepository(
                 recurringMonthly = recurringMonthly,
                 paid = false
             )
-            localDb.reminderDao().upsert(entity)
-            if (notificationsEnabled) {
-                reminderScheduler.scheduleReminder(entity.toDomain(), currencySymbol)
-            }
             val payload = mapOf<String, Any?>(
                 "userId" to uid,
                 "title" to cleanTitle,
@@ -788,7 +838,15 @@ class LifeHubRepository(
                 "recurringMonthly" to recurringMonthly,
                 "paid" to false
             )
-            syncEngine.enqueueOperation(uid, "reminders", docId, FirestoreSyncEngine.OP_CREATE, payload)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.reminderDao().upsert(entity)
+                    syncEngine.enqueueOperation(uid, "reminders", docId, FirestoreSyncEngine.OP_CREATE, payload)
+                }
+            }
+            if (notificationsEnabled) {
+                reminderScheduler.scheduleReminder(entity.toDomain(), currencySymbol)
+            }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -819,19 +877,23 @@ class LifeHubRepository(
                 recurringMonthly = reminder.recurringMonthly,
                 paid = newPaid
             )
-            localDb.reminderDao().upsert(updatedEntity)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.reminderDao().upsert(updatedEntity)
+                    syncEngine.enqueueOperation(
+                        userId = uid,
+                        collectionName = "reminders",
+                        docId = reminder.id,
+                        operation = FirestoreSyncEngine.OP_UPDATE,
+                        fields = mapOf("paid" to newPaid)
+                    )
+                }
+            }
             if (newPaid) {
                 reminderScheduler.cancelReminder(reminder.id)
             } else if (notificationsEnabled) {
                 reminderScheduler.scheduleReminder(updatedEntity.toDomain(), currencySymbol)
             }
-            syncEngine.enqueueOperation(
-                userId = uid,
-                collectionName = "reminders",
-                docId = reminder.id,
-                operation = FirestoreSyncEngine.OP_UPDATE,
-                fields = mapOf("paid" to newPaid)
-            )
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -847,9 +909,13 @@ class LifeHubRepository(
         try {
             val uid = requireUserId()
             docPath = "users/$uid/reminders/$reminderId"
-            localDb.reminderDao().deleteById(uid, reminderId)
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    localDb.reminderDao().deleteById(uid, reminderId)
+                    syncEngine.enqueueOperation(uid, "reminders", reminderId, FirestoreSyncEngine.OP_DELETE)
+                }
+            }
             reminderScheduler.cancelReminder(reminderId)
-            syncEngine.enqueueOperation(uid, "reminders", reminderId, FirestoreSyncEngine.OP_DELETE)
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -875,31 +941,35 @@ class LifeHubRepository(
             if (trulyNew.isEmpty()) return Result.success(Unit)
 
             val entities = mutableListOf<AchievementEntity>()
-            for ((code, xpAwarded) in trulyNew) {
-                val docId = sanitizeDocId(code)
-                entities.add(
-                    AchievementEntity(
-                        id = docId,
-                        userId = uid,
-                        code = docId,
-                        xpAwarded = xpAwarded,
-                        unlocked = true
-                    )
-                )
-                syncEngine.enqueueOperation(
-                    userId = uid,
-                    collectionName = "achievements",
-                    docId = docId,
-                    operation = FirestoreSyncEngine.OP_CREATE,
-                    fields = mapOf(
-                        "userId" to uid,
-                        "code" to docId,
-                        "xpAwarded" to xpAwarded.toLong(),
-                        "unlocked" to true
-                    )
-                )
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    for ((code, xpAwarded) in trulyNew) {
+                        val docId = sanitizeDocId(code)
+                        entities.add(
+                            AchievementEntity(
+                                id = docId,
+                                userId = uid,
+                                code = docId,
+                                xpAwarded = xpAwarded,
+                                unlocked = true
+                            )
+                        )
+                        syncEngine.enqueueOperation(
+                            userId = uid,
+                            collectionName = "achievements",
+                            docId = docId,
+                            operation = FirestoreSyncEngine.OP_CREATE,
+                            fields = mapOf(
+                                "userId" to uid,
+                                "code" to docId,
+                                "xpAwarded" to xpAwarded.toLong(),
+                                "unlocked" to true
+                            )
+                        )
+                    }
+                    localDb.achievementDao().upsertAll(entities)
+                }
             }
-            localDb.achievementDao().upsertAll(entities)
             triggerBackgroundFlush(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -921,59 +991,63 @@ class LifeHubRepository(
             val uid = requireUserId()
             docPath = "users/$uid/settings/preferences"
 
-            val settingsInitialized = syncEngine.isSettingsInitializedRemotely(uid)
-            if (settingsInitialized) {
-                syncEngine.enqueueOperation(
-                    userId = uid,
-                    collectionName = "settings",
-                    docId = "preferences",
-                    operation = FirestoreSyncEngine.OP_UPDATE,
-                    fields = mapOf(
-                        "themeMode" to settings.themeMode.name,
-                        "notificationsEnabled" to settings.notificationsEnabled,
-                        "currencySymbol" to settings.currencySymbol,
-                        "monthlyBudget" to settings.monthlyBudget,
-                        "separateTripEventLedger" to settings.separateTripEventLedger
-                    )
-                )
-            } else {
-                syncEngine.enqueueOperation(
-                    userId = uid,
-                    collectionName = "settings",
-                    docId = "preferences",
-                    operation = FirestoreSyncEngine.OP_CREATE,
-                    fields = mapOf(
-                        "userId" to uid,
-                        "themeMode" to settings.themeMode.name,
-                        "notificationsEnabled" to settings.notificationsEnabled,
-                        "currencySymbol" to settings.currencySymbol,
-                        "monthlyBudget" to settings.monthlyBudget,
-                        "separateTripEventLedger" to settings.separateTripEventLedger
-                    )
-                )
-                syncEngine.markSettingsInitializedRemotely(uid)
-            }
+            withContext(NonCancellable) {
+                localDb.withTransaction {
+                    val settingsInitialized = syncEngine.isSettingsInitializedRemotely(uid)
+                    if (settingsInitialized) {
+                        syncEngine.enqueueOperation(
+                            userId = uid,
+                            collectionName = "settings",
+                            docId = "preferences",
+                            operation = FirestoreSyncEngine.OP_UPDATE,
+                            fields = mapOf(
+                                "themeMode" to settings.themeMode.name,
+                                "notificationsEnabled" to settings.notificationsEnabled,
+                                "currencySymbol" to settings.currencySymbol,
+                                "monthlyBudget" to settings.monthlyBudget,
+                                "separateTripEventLedger" to settings.separateTripEventLedger
+                            )
+                        )
+                    } else {
+                        syncEngine.enqueueOperation(
+                            userId = uid,
+                            collectionName = "settings",
+                            docId = "preferences",
+                            operation = FirestoreSyncEngine.OP_CREATE,
+                            fields = mapOf(
+                                "userId" to uid,
+                                "themeMode" to settings.themeMode.name,
+                                "notificationsEnabled" to settings.notificationsEnabled,
+                                "currencySymbol" to settings.currencySymbol,
+                                "monthlyBudget" to settings.monthlyBudget,
+                                "separateTripEventLedger" to settings.separateTripEventLedger
+                            )
+                        )
+                        syncEngine.markSettingsInitializedRemotely(uid)
+                    }
 
-            // Keep profile budget/currency synced in the same WriteBatch (0 pre-write reads!)
-            val existingProfile = localDb.profileDao().getProfileOnce(uid)
-            if (existingProfile != null) {
-                localDb.profileDao().upsert(
-                    existingProfile.copy(
-                        monthlyBudget = settings.monthlyBudget,
-                        currencySymbol = settings.currencySymbol,
-                        updatedAtMs = System.currentTimeMillis()
-                    )
-                )
-                syncEngine.enqueueOperation(
-                    userId = uid,
-                    collectionName = "profile",
-                    docId = "main",
-                    operation = FirestoreSyncEngine.OP_UPDATE,
-                    fields = mapOf(
-                        "monthlyBudget" to settings.monthlyBudget,
-                        "currencySymbol" to settings.currencySymbol
-                    )
-                )
+                    // Keep profile budget/currency synced in the same WriteBatch (0 pre-write reads!)
+                    val existingProfile = localDb.profileDao().getProfileOnce(uid)
+                    if (existingProfile != null) {
+                        localDb.profileDao().upsert(
+                            existingProfile.copy(
+                                monthlyBudget = settings.monthlyBudget,
+                                currencySymbol = settings.currencySymbol,
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                        )
+                        syncEngine.enqueueOperation(
+                            userId = uid,
+                            collectionName = "profile",
+                            docId = "main",
+                            operation = FirestoreSyncEngine.OP_UPDATE,
+                            fields = mapOf(
+                                "monthlyBudget" to settings.monthlyBudget,
+                                "currencySymbol" to settings.currencySymbol
+                            )
+                        )
+                    }
+                }
             }
             triggerBackgroundFlush(uid)
             Result.success(Unit)
@@ -993,10 +1067,37 @@ class LifeHubRepository(
      * Completely wipes all account-specific local caches, Room databases (LifeHub + TripSplit),
      * preferences, scheduled financial reminder notifications, and temporary export/share files.
      * Prevents cross-account data exposure after logout or account switch.
+     *
+     * When [flushBeforeWipe] is true (explicit user-initiated sign-out while still authenticated
+     * as the owning user), performs a bounded best-effort flush of pending Daily Expenses and
+     * TripSplit records to Firestore so newly created trips/expenses are never lost on logout.
      */
-    suspend fun wipeAllLocalAccountData(context: Context) {
+    suspend fun wipeAllLocalAccountData(
+        context: Context,
+        flushBeforeWipe: Boolean = false
+    ) {
         withContext(Dispatchers.IO) {
+            if (flushBeforeWipe) {
+                val activeUid = auth.currentUser?.uid
+                if (!activeUid.isNullOrBlank()) {
+                    withTimeoutOrNull(4_000L) {
+                        runCatching { syncEngine.flushPendingQueue(activeUid) }
+                        runCatching {
+                            (context.applicationContext as? LifeHubApplication)
+                                ?.container
+                                ?.tripSplitRepository
+                                ?.flushPendingToCloudBeforeSignOut()
+                        }
+                    }
+                }
+            }
             syncEngine.clearMemoryCursors()
+            runCatching {
+                (context.applicationContext as? LifeHubApplication)
+                    ?.container
+                    ?.tripSplitRepository
+                    ?.clearSyncCooldown()
+            }
             reminderScheduler.cancelAllReminders()
             runCatching { localDb.clearAllTables() }
             runCatching { TripSplitDatabase.getInstance(context).tripSplitDao().clearAllData() }
@@ -1030,6 +1131,7 @@ class LifeHubRepository(
 
     companion object {
         const val TRANSACTION_PAGE_SIZE = 50L
+        private const val MAX_EPOCH_MS = 4102444800000L
     }
 }
 

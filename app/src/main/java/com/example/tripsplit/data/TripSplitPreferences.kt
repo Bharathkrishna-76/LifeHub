@@ -25,7 +25,7 @@ class TripSplitPreferences(context: Context) {
     private val _activeTripId = MutableStateFlow(prefs.getString(KEY_ACTIVE_TRIP_ID, null))
     val activeTripId: StateFlow<String?> = _activeTripId.asStateFlow()
 
-    private val _favoriteTripIds = MutableStateFlow(readFavorites())
+    private val _favoriteTripIds = MutableStateFlow(readStringSet(KEY_FAVORITE_TRIPS))
     val favoriteTripIds: StateFlow<Set<String>> = _favoriteTripIds.asStateFlow()
 
     fun setAppMode(mode: AppMode) {
@@ -61,8 +61,82 @@ class TripSplitPreferences(context: Context) {
         _favoriteTripIds.value = current.toSet()
     }
 
+    // --- Cloud sync tracking (persisted offline-first queue for TripSplit trips) ---
+
+    @Synchronized
+    fun getDirtyTripIds(): Set<String> = readStringSet(KEY_DIRTY_TRIP_IDS)
+
+    @Synchronized
+    fun markTripDirty(tripId: String) {
+        val dirty = readStringSet(KEY_DIRTY_TRIP_IDS).toMutableSet()
+        dirty.add(tripId)
+        val deleted = readStringSet(KEY_DELETED_TRIP_IDS).toMutableSet()
+        deleted.remove(tripId)
+        prefs.edit()
+            .putStringSet(KEY_DIRTY_TRIP_IDS, dirty)
+            .putStringSet(KEY_DELETED_TRIP_IDS, deleted)
+            .commit()
+    }
+
+    @Synchronized
+    fun clearTripDirty(tripId: String) {
+        val dirty = readStringSet(KEY_DIRTY_TRIP_IDS).toMutableSet()
+        if (dirty.remove(tripId)) {
+            prefs.edit().putStringSet(KEY_DIRTY_TRIP_IDS, dirty).commit()
+        }
+    }
+
+    @Synchronized
+    fun getDeletedTripIds(): Set<String> = readStringSet(KEY_DELETED_TRIP_IDS)
+
+    @Synchronized
+    fun markTripDeleted(tripId: String) {
+        val deleted = readStringSet(KEY_DELETED_TRIP_IDS).toMutableSet()
+        deleted.add(tripId)
+        val dirty = readStringSet(KEY_DIRTY_TRIP_IDS).toMutableSet()
+        dirty.remove(tripId)
+        prefs.edit()
+            .putStringSet(KEY_DELETED_TRIP_IDS, deleted)
+            .putStringSet(KEY_DIRTY_TRIP_IDS, dirty)
+            .commit()
+    }
+
+    @Synchronized
+    fun clearTripDeleted(tripId: String) {
+        val deleted = readStringSet(KEY_DELETED_TRIP_IDS).toMutableSet()
+        val synced = readStringSet(KEY_CLOUD_SYNCED_TRIP_IDS).toMutableSet()
+        val changed = deleted.remove(tripId) or synced.remove(tripId)
+        if (changed) {
+            prefs.edit()
+                .putStringSet(KEY_DELETED_TRIP_IDS, deleted)
+                .putStringSet(KEY_CLOUD_SYNCED_TRIP_IDS, synced)
+                .commit()
+        }
+    }
+
+    @Synchronized
+    fun isTripKnownInCloud(tripId: String): Boolean =
+        tripId in readStringSet(KEY_CLOUD_SYNCED_TRIP_IDS)
+
+    @Synchronized
+    fun markTripKnownInCloud(tripId: String) {
+        val synced = readStringSet(KEY_CLOUD_SYNCED_TRIP_IDS).toMutableSet()
+        if (synced.add(tripId)) {
+            prefs.edit().putStringSet(KEY_CLOUD_SYNCED_TRIP_IDS, synced).commit()
+        }
+    }
+
+    @Synchronized
+    fun clearTripKnownInCloud(tripId: String) {
+        val synced = readStringSet(KEY_CLOUD_SYNCED_TRIP_IDS).toMutableSet()
+        if (synced.remove(tripId)) {
+            prefs.edit().putStringSet(KEY_CLOUD_SYNCED_TRIP_IDS, synced).commit()
+        }
+    }
+
+    @Synchronized
     fun clearAll() {
-        prefs.edit().clear().apply()
+        prefs.edit().clear().commit()
         _appMode.value = AppMode.DAILY_EXPENSES
         _activeTripId.value = null
         _favoriteTripIds.value = emptySet()
@@ -79,14 +153,17 @@ class TripSplitPreferences(context: Context) {
             ?: TripSplitThemePreference.LIGHT
     }
 
-    private fun readFavorites(): Set<String> =
-        prefs.getStringSet(KEY_FAVORITE_TRIPS, emptySet())?.toSet() ?: emptySet()
+    private fun readStringSet(key: String): Set<String> =
+        prefs.getStringSet(key, emptySet())?.toSet() ?: emptySet()
 
     companion object {
         private const val KEY_APP_MODE = "app_mode"
         private const val KEY_THEME = "tripsplit_theme"
         private const val KEY_ACTIVE_TRIP_ID = "active_trip_id"
         private const val KEY_FAVORITE_TRIPS = "favorite_trip_ids"
+        private const val KEY_DIRTY_TRIP_IDS = "dirty_trip_ids"
+        private const val KEY_DELETED_TRIP_IDS = "deleted_trip_ids"
+        private const val KEY_CLOUD_SYNCED_TRIP_IDS = "cloud_synced_trip_ids"
 
         @Volatile
         private var INSTANCE: TripSplitPreferences? = null

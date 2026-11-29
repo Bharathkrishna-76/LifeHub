@@ -140,6 +140,29 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
       "required": ["userId", "themeMode", "notificationsEnabled", "currencySymbol", "monthlyBudget", "createdAt", "updatedAt"]
+    },
+    "TripSplitDocument": {
+      "title": "TripSplitDocument",
+      "description": "User-scoped Travel Nest / TripSplit trip with serialized members, expenses, wallet entries, and settlements.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID." },
+        "title": { "type": "string", "description": "Trip title (1-80 chars)." },
+        "destination": { "type": "string", "description": "Destination label (1-80 chars)." },
+        "origin": { "type": "string", "description": "Origin city label (1-80 chars)." },
+        "startDateLabel": { "type": "string", "description": "Start date display label (0-32 chars)." },
+        "endDateLabel": { "type": "string", "description": "End date display label (0-32 chars)." },
+        "totalBudget": { "type": "number", "description": "Trip budget target." },
+        "currencySymbol": { "type": "string", "description": "Currency symbol (1-4 chars)." },
+        "coverName": { "type": "string", "enum": ["COASTAL", "ALPINE", "KYOTO", "DESERT"], "description": "Cover artwork preset." },
+        "waypoints": { "type": "array", "description": "Bounded list of up to 20 trip stops." },
+        "createdAtMs": { "type": "integer", "description": "Client creation epoch milliseconds." },
+        "updatedAtMs": { "type": "integer", "description": "Client last-update epoch milliseconds." },
+        "payloadJson": { "type": "string", "description": "Serialized JSON bundle containing members, expenses, walletEntries, and settlements." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "title", "destination", "origin", "startDateLabel", "endDateLabel", "totalBudget", "currencySymbol", "coverName", "waypoints", "createdAtMs", "updatedAtMs", "payloadJson", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -174,6 +197,10 @@
     "/users/{userId}/settings/{docId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
       "description": "User-scoped theme and notification settings."
+    },
+    "/users/{userId}/tripsplit/{tripId}": {
+      "schema": { "$ref": "#/entities/TripSplitDocument" },
+      "description": "User-scoped Travel Nest / TripSplit trip and expense ledger backup."
     }
   }
 }

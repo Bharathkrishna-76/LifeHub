@@ -517,6 +517,13 @@ fun CreateTripSheet(
                     val budget = budgetText.toDoubleOrNull() ?: 0.0
                     val initialWallet = walletText.toDoubleOrNull() ?: 0.0
                     val stops = waypointsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    val pendingCompanion = companionInput.trim()
+                    val finalTravelers = buildList {
+                        addAll(travelers)
+                        if (pendingCompanion.isNotEmpty() && travelers.none { it.equals(pendingCompanion, ignoreCase = true) }) {
+                            add(pendingCompanion)
+                        }
+                    }
                     onCreateTrip(
                         title,
                         destination,
@@ -527,7 +534,7 @@ fun CreateTripSheet(
                         selectedCurrency,
                         selectedCover,
                         stops,
-                        travelers.toList(),
+                        finalTravelers,
                         initialWallet
                     )
                     onDismiss()

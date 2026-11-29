@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Date
@@ -278,7 +279,9 @@ internal class FirestoreSyncEngine(
                     }
                 }
             }
-            batch.commit().await()
+            withTimeout(NETWORK_OP_TIMEOUT_MS) {
+                batch.commit().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -301,17 +304,21 @@ internal class FirestoreSyncEngine(
                             put("updatedAt", FieldValue.serverTimestamp())
                         }
                         try {
-                            ref.set(payload).await()
+                            withTimeout(NETWORK_OP_TIMEOUT_MS) {
+                                ref.set(payload).await()
+                            }
                         } catch (permErr: FirebaseFirestoreException) {
-                            if (permErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
-                                op.collectionName == "settings"
-                            ) {
-                                // Doc already existed remotely (createdAt immutable on update)
+                            if (permErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                                // Doc may already exist remotely from an interrupted prior create
+                                // (rules forbid modifying immutable userId/createdAt on update)
                                 val updatePayload = payload.toMutableMap().apply {
                                     remove("userId")
                                     remove("createdAt")
+                                    if (op.collectionName == "achievements") remove("code")
                                 }
-                                ref.update(updatePayload).await()
+                                withTimeout(NETWORK_OP_TIMEOUT_MS) {
+                                    ref.update(updatePayload).await()
+                                }
                             } else {
                                 throw permErr
                             }
@@ -322,7 +329,9 @@ internal class FirestoreSyncEngine(
                             put("updatedAt", FieldValue.serverTimestamp())
                         }
                         try {
-                            ref.update(payload).await()
+                            withTimeout(NETWORK_OP_TIMEOUT_MS) {
+                                ref.update(payload).await()
+                            }
                         } catch (notFound: FirebaseFirestoreException) {
                             if (notFound.code == FirebaseFirestoreException.Code.NOT_FOUND &&
                                 op.collectionName == "settings"
@@ -332,7 +341,9 @@ internal class FirestoreSyncEngine(
                                     put("userId", uid)
                                     put("createdAt", FieldValue.serverTimestamp())
                                 }
-                                ref.set(createPayload).await()
+                                withTimeout(NETWORK_OP_TIMEOUT_MS) {
+                                    ref.set(createPayload).await()
+                                }
                             } else if (notFound.code == FirebaseFirestoreException.Code.NOT_FOUND) {
                                 // Target doc no longer exists remotely; drop stale update
                             } else {
@@ -341,7 +352,9 @@ internal class FirestoreSyncEngine(
                         }
                     }
                     OP_DELETE -> {
-                        ref.delete().await()
+                        withTimeout(NETWORK_OP_TIMEOUT_MS) {
+                            ref.delete().await()
+                        }
                     }
                 }
                 localDb.pendingSyncDao().deleteByKey(op.queueKey)
@@ -516,8 +529,10 @@ internal class FirestoreSyncEngine(
                     .await()
 
                 val docs = snapshot.documents
+                val pendingTxIds = pendingDocIdsForCollection(uid, "transactions")
                 val entities = docs.mapNotNull { doc -> mapTransactionDoc(uid, monthKey, doc) }
-                if (fullReconcile) {
+                    .filterNot { it.id in pendingTxIds }
+                if (fullReconcile && pendingTxIds.isEmpty()) {
                     localDb.transactionDao().clearMonth(uid, monthKey)
                 }
                 if (entities.isNotEmpty()) {
@@ -574,7 +589,9 @@ internal class FirestoreSyncEngine(
                     .await()
 
                 val docs = snapshot.documents
+                val pendingTxIds = pendingDocIdsForCollection(uid, "transactions")
                 val entities = docs.mapNotNull { doc -> mapTransactionDoc(uid, monthKey, doc) }
+                    .filterNot { it.id in pendingTxIds }
                 if (entities.isNotEmpty()) {
                     localDb.transactionDao().upsertAll(entities)
                 }
@@ -643,7 +660,9 @@ internal class FirestoreSyncEngine(
 
             val snapshot = query.get().await()
             val docs = snapshot.documents
+            val pendingTxIds = pendingDocIdsForCollection(uid, "transactions")
             val entities = docs.mapNotNull { doc -> mapTransactionDoc(uid, monthKey, doc) }
+                .filterNot { it.id in pendingTxIds }
             if (entities.isNotEmpty()) {
                 localDb.transactionDao().upsertAll(entities)
             }
@@ -695,6 +714,10 @@ internal class FirestoreSyncEngine(
 
         return@withLock try {
             var maxSeenTs = meta?.lastServerUpdatedAtMs ?: 0L
+            val pendingByCollection = localDb.pendingSyncDao()
+                .getPendingForUser(uid)
+                .groupBy({ it.collectionName }, { it.docId })
+                .mapValues { it.value.toSet() }
 
             // 1. Habits
             val habitQuery = if (cursorTs != null) {
@@ -706,11 +729,14 @@ internal class FirestoreSyncEngine(
                 userDoc(uid).collection("habits").limit(50)
             }
             val habitDocs = habitQuery.get().await().documents
+            val pendingHabitIds = pendingByCollection["habits"].orEmpty()
             val habits = habitDocs.mapNotNull { doc ->
                 val h = doc.toObject(FirestoreHabit::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: return@mapNotNull null
+                val resolvedId = h.id.ifBlank { doc.id }
+                if (resolvedId in pendingHabitIds) return@mapNotNull null
                 HabitEntity(
-                    id = h.id.ifBlank { doc.id },
+                    id = resolvedId,
                     userId = uid,
                     title = h.title,
                     iconKey = h.iconKey,
@@ -734,11 +760,14 @@ internal class FirestoreSyncEngine(
                 userDoc(uid).collection("goals").limit(50)
             }
             val goalDocs = goalQuery.get().await().documents
+            val pendingGoalIds = pendingByCollection["goals"].orEmpty()
             val goals = goalDocs.mapNotNull { doc ->
                 val g = doc.toObject(FirestoreGoal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: return@mapNotNull null
+                val resolvedId = g.id.ifBlank { doc.id }
+                if (resolvedId in pendingGoalIds) return@mapNotNull null
                 SavingsGoalEntity(
-                    id = g.id.ifBlank { doc.id },
+                    id = resolvedId,
                     userId = uid,
                     title = g.title,
                     category = g.category,
@@ -761,11 +790,14 @@ internal class FirestoreSyncEngine(
                 userDoc(uid).collection("tasks").limit(100)
             }
             val taskDocs = taskQuery.get().await().documents
+            val pendingTaskIds = pendingByCollection["tasks"].orEmpty()
             val tasks = taskDocs.mapNotNull { doc ->
                 val t = doc.toObject(FirestoreTask::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: return@mapNotNull null
+                val resolvedId = t.id.ifBlank { doc.id }
+                if (resolvedId in pendingTaskIds) return@mapNotNull null
                 TaskEntity(
-                    id = t.id.ifBlank { doc.id },
+                    id = resolvedId,
                     userId = uid,
                     title = t.title,
                     cadence = t.cadence,
@@ -789,11 +821,14 @@ internal class FirestoreSyncEngine(
                 userDoc(uid).collection("reminders").limit(50)
             }
             val remDocs = remQuery.get().await().documents
+            val pendingRemIds = pendingByCollection["reminders"].orEmpty()
             val reminders = remDocs.mapNotNull { doc ->
                 val r = doc.toObject(FirestoreReminder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: return@mapNotNull null
+                val resolvedId = r.id.ifBlank { doc.id }
+                if (resolvedId in pendingRemIds) return@mapNotNull null
                 ReminderEntity(
-                    id = r.id.ifBlank { doc.id },
+                    id = resolvedId,
                     userId = uid,
                     title = r.title,
                     category = r.category,
@@ -816,11 +851,14 @@ internal class FirestoreSyncEngine(
                 userDoc(uid).collection("achievements").limit(50)
             }
             val achDocs = achQuery.get().await().documents
+            val pendingAchIds = pendingByCollection["achievements"].orEmpty()
             val achievements = achDocs.mapNotNull { doc ->
                 val a = doc.toObject(FirestoreAchievement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: return@mapNotNull null
+                val resolvedId = a.id.ifBlank { doc.id }
+                if (resolvedId in pendingAchIds) return@mapNotNull null
                 AchievementEntity(
-                    id = a.id.ifBlank { doc.id },
+                    id = resolvedId,
                     userId = uid,
                     code = a.code,
                     xpAwarded = a.xpAwarded.toInt(),
@@ -902,6 +940,14 @@ internal class FirestoreSyncEngine(
         }.maxOrNull()
     }
 
+    private suspend fun pendingDocIdsForCollection(uid: String, collectionName: String): Set<String> =
+        localDb.pendingSyncDao()
+            .getPendingForUser(uid)
+            .asSequence()
+            .filter { it.collectionName == collectionName }
+            .map { it.docId }
+            .toSet()
+
     companion object {
         const val OP_CREATE = "CREATE"
         const val OP_UPDATE = "UPDATE"
@@ -917,6 +963,7 @@ internal class FirestoreSyncEngine(
         private const val CORE_SYNC_COOLDOWN_MS = 10 * 60_000L    // 10 minutes
         private const val PROFILE_SYNC_COOLDOWN_MS = 30 * 60_000L // 30 minutes
         private const val CLOCK_SKEW_BUFFER_MS = 30_000L
+        private const val NETWORK_OP_TIMEOUT_MS = 10_000L
         private const val DELTA_PAGE_SIZE = 100L
         private const val MAX_BATCH_OPS = 400
     }
